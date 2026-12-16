@@ -16,6 +16,7 @@ import {
   Download,
   FileCode2,
   GraduationCap,
+  ImagePlus,
   MapPin,
   Moon,
   Pencil,
@@ -24,6 +25,8 @@ import {
   Sparkles,
   Star,
   Sun,
+  Trash2,
+  Upload,
   User,
   Users,
   X,
@@ -53,6 +56,7 @@ import {
   UserRole,
 } from './scheduleHelpers';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
+import { useCustomBackground } from './useCustomBackground';
 import { usePWAInstall } from './usePWAInstall';
 import { dispatchScheduleNotification, useScheduleNotifications } from './useScheduleNotifications';
 
@@ -230,6 +234,21 @@ export default function App() {
   const { notifySupported, notifyEnabled, noticeHint, clearNoticeHint, toggleNotifications } =
     useScheduleNotifications();
   const lastPollAtRef = useRef<number>(Date.now());
+
+  // Custom background photo state
+  const {
+    bgImage,
+    bgDim,
+    setBgDim,
+    bgBlur,
+    setBgBlur,
+    bgError,
+    bgProcessing,
+    handleSelectBgFile,
+    clearBackground,
+  } = useCustomBackground();
+  const [showBgSheet, setShowBgSheet] = useState(false);
+  const bgInputRef = useRef<HTMLInputElement | null>(null);
 
   const applyFetchedSchedule = useCallback((data: ScheduleData, fromBackground = false) => {
     setSchedule(data);
@@ -677,37 +696,38 @@ export default function App() {
   }, [schedule]);
 
   // Palette tokens matching Theme.kt
+  const hasCustomBg = Boolean(bgImage);
   const c = isDark
     ? {
         bg: '#171716',
-        surface: '#1F1F1D',
-        surfaceMuted: '#242421',
+        surface: hasCustomBg ? 'rgba(31, 31, 29, 0.86)' : '#1F1F1D',
+        surfaceMuted: hasCustomBg ? 'rgba(36, 36, 33, 0.88)' : '#242421',
         text: '#EAE9E4',
-        textSecondary: '#8E8D87',
-        textSoft: '#B5B3AC',
+        textSecondary: '#A8A69E',
+        textSoft: '#C6C4BC',
         accent: '#D58C94',
         accentActiveBg: '#783F46',
         accentActiveText: '#F7F6F2',
         pine: '#7DA896',
-        border: '#2A2A27',
-        borderSubtle: '#282826',
+        border: hasCustomBg ? 'rgba(255, 255, 255, 0.12)' : '#2A2A27',
+        borderSubtle: hasCustomBg ? 'rgba(255, 255, 255, 0.08)' : '#282826',
         dashedBorder: '#33332F',
         primaryBtnBg: '#EAE9E4',
         primaryBtnText: '#171716',
       }
     : {
         bg: '#F7F6F2',
-        surface: '#FFFFFF',
-        surfaceMuted: '#ECEAE4',
+        surface: hasCustomBg ? 'rgba(255, 255, 255, 0.88)' : '#FFFFFF',
+        surfaceMuted: hasCustomBg ? 'rgba(236, 234, 228, 0.88)' : '#ECEAE4',
         text: '#252525',
-        textSecondary: '#858585',
-        textSoft: '#5C5C5A',
+        textSecondary: hasCustomBg ? '#595956' : '#858585',
+        textSoft: '#4A4A48',
         accent: '#783F46',
         accentActiveBg: '#783F46',
         accentActiveText: '#F7F6F2',
         pine: '#405C50',
-        border: '#E6E4DD',
-        borderSubtle: '#EFECE6',
+        border: hasCustomBg ? 'rgba(37, 37, 37, 0.12)' : '#E6E4DD',
+        borderSubtle: hasCustomBg ? 'rgba(37, 37, 37, 0.08)' : '#EFECE6',
         dashedBorder: '#D6D3CA',
         primaryBtnBg: '#252525',
         primaryBtnText: '#F7F6F2',
@@ -767,13 +787,33 @@ export default function App() {
 
   return (
     <div
-      className="min-h-[100dvh] transition-colors duration-200"
-      style={{ backgroundColor: c.bg, color: c.text }}
+      className="relative min-h-[100dvh] transition-colors duration-200"
+      style={{ backgroundColor: bgImage ? 'transparent' : c.bg, color: c.text }}
     >
+      {bgImage && (
+        <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+          <div
+            className="absolute inset-0 bg-cover bg-center bg-no-repeat transition-[filter] duration-150"
+            style={{
+              backgroundImage: `url(${bgImage})`,
+              filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined,
+              transform: 'scale(1.06)',
+            }}
+          />
+          <div
+            className="absolute inset-0 transition-colors duration-200"
+            style={{
+              backgroundColor: isDark
+                ? `rgba(23, 23, 22, ${bgDim / 100})`
+                : `rgba(247, 246, 242, ${bgDim / 100})`,
+            }}
+          />
+        </div>
+      )}
       {/* Top Export & Simulator Ribbon (shown only in AI Studio desktop preview) */}
       {isDevPreview && !isInstalled && !isIOS && (
         <div
-          className="border-b px-4 py-2.5"
+          className="relative z-20 border-b px-4 py-2.5"
           style={{ backgroundColor: c.surfaceMuted, borderColor: c.border }}
         >
           <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
@@ -863,12 +903,16 @@ export default function App() {
       )}
 
       {/* App Shell */}
-      <div className="mx-auto flex min-h-[100dvh] max-w-xl flex-col">
+      <div className="relative z-10 mx-auto flex min-h-[100dvh] max-w-xl flex-col">
         {/* Top App Bar */}
         <header
-          className="sticky top-0 z-20 border-b px-5 pb-3 backdrop-blur-sm"
+          className="sticky top-0 z-20 border-b px-5 pb-3 backdrop-blur-md"
           style={{
-            backgroundColor: c.bg,
+            backgroundColor: bgImage
+              ? isDark
+                ? 'rgba(23, 23, 22, 0.76)'
+                : 'rgba(247, 246, 242, 0.78)'
+              : c.bg,
             borderColor: c.border,
             paddingTop: 'calc(0.75rem + env(safe-area-inset-top))',
           }}
@@ -1052,6 +1096,20 @@ export default function App() {
                           <RefreshCw
                             className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
                             style={{ color: c.text }}
+                          />
+                        </button>
+                        <button
+                          onClick={() => setShowBgSheet(true)}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border"
+                          style={{
+                            backgroundColor: bgImage ? c.accentActiveBg : c.surface,
+                            borderColor: bgImage ? c.accentActiveBg : c.border,
+                          }}
+                          title="Фон приложения"
+                        >
+                          <ImagePlus
+                            className="h-4 w-4"
+                            style={{ color: bgImage ? c.accentActiveText : c.text }}
                           />
                         </button>
                         <button
@@ -2352,9 +2410,13 @@ export default function App() {
 
         {/* Bottom Navigation */}
         <nav
-          className="fixed bottom-0 left-0 right-0 z-20 border-t"
+          className="fixed bottom-0 left-0 right-0 z-20 border-t backdrop-blur-md"
           style={{
-            backgroundColor: c.bg,
+            backgroundColor: bgImage
+              ? isDark
+                ? 'rgba(23, 23, 22, 0.82)'
+                : 'rgba(247, 246, 242, 0.84)'
+              : c.bg,
             borderColor: c.border,
             paddingBottom: 'env(safe-area-inset-bottom)',
           }}
@@ -2646,6 +2708,167 @@ export default function App() {
                 Сохранить
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Background Photo Modal */}
+      {showBgSheet && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+          onClick={() => setShowBgSheet(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-2xl border p-5 sm:rounded-2xl"
+            style={{ backgroundColor: c.bg, borderColor: c.border }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-medium" style={{ fontFamily: 'var(--font-display)' }}>
+                  Фон приложения
+                </h2>
+                <p className="mt-0.5 text-xs" style={{ color: c.textSecondary }}>
+                  Выберите своё фото с устройства и настройте читаемость расписания
+                </p>
+              </div>
+              <button
+                onClick={() => setShowBgSheet(false)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
+                style={{ backgroundColor: c.surface, borderColor: c.border }}
+                aria-label="Закрыть"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div
+              className="relative mt-4 h-36 w-full overflow-hidden rounded-xl border"
+              style={{ borderColor: c.border, backgroundColor: c.surfaceMuted }}
+            >
+              {bgImage ? (
+                <>
+                  <div
+                    className="absolute inset-0 bg-cover bg-center"
+                    style={{
+                      backgroundImage: `url(${bgImage})`,
+                      filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined,
+                      transform: 'scale(1.06)',
+                    }}
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      backgroundColor: isDark
+                        ? `rgba(23, 23, 22, ${bgDim / 100})`
+                        : `rgba(247, 246, 242, ${bgDim / 100})`,
+                    }}
+                  />
+                  <div className="relative z-10 flex h-full items-center justify-center p-4">
+                    <div
+                      className="w-full max-w-[240px] rounded-lg border px-3.5 py-2.5"
+                      style={{
+                        backgroundColor: isDark ? 'rgba(31, 31, 29, 0.86)' : 'rgba(255, 255, 255, 0.88)',
+                        borderColor: c.border,
+                      }}
+                    >
+                      <div className="text-xs font-medium" style={{ color: c.accent }}>
+                        1 пара · 08:30–10:00
+                      </div>
+                      <div className="mt-0.5 text-sm font-medium" style={{ color: c.text }}>
+                        Пример карточки пары
+                      </div>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
+                  <ImagePlus className="h-6 w-6" style={{ color: c.textSecondary }} />
+                  <span className="text-xs" style={{ color: c.textSecondary }}>
+                    Сейчас используется стандартный фон темы
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <input
+              ref={bgInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                handleSelectBgFile(file);
+              }}
+            />
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                onClick={() => bgInputRef.current?.click()}
+                disabled={bgProcessing}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-60"
+                style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
+              >
+                <Upload className="h-4 w-4" />
+                <span>{bgProcessing ? 'Обработка фото…' : bgImage ? 'Заменить фото' : 'Выбрать фото'}</span>
+              </button>
+
+              {bgImage && (
+                <button
+                  onClick={clearBackground}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium"
+                  style={{ backgroundColor: c.surface, borderColor: c.border, color: c.accent }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>Сбросить</span>
+                </button>
+              )}
+            </div>
+
+            {bgError && (
+              <p className="mt-2.5 text-xs font-medium" style={{ color: c.accent }}>
+                {bgError}
+              </p>
+            )}
+
+            {bgImage && (
+              <div className="mt-4 space-y-3 border-t pt-3.5" style={{ borderColor: c.border }}>
+                <div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span style={{ color: c.textSoft }}>Вуаль (читаемость текста)</span>
+                    <span className="tabular-nums font-medium" style={{ color: c.text }}>
+                      {bgDim}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={92}
+                    value={bgDim}
+                    onChange={(e) => setBgDim(Number(e.target.value))}
+                    className="mt-1.5 w-full accent-[#783F46]"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span style={{ color: c.textSoft }}>Размытие фона</span>
+                    <span className="tabular-nums font-medium" style={{ color: c.text }}>
+                      {bgBlur} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={16}
+                    value={bgBlur}
+                    onChange={(e) => setBgBlur(Number(e.target.value))}
+                    className="mt-1.5 w-full accent-[#783F46]"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
