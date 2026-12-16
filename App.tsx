@@ -2007,15 +2007,16 @@ export default function App() {
 
                                 {(isNow || isHalfBreak) && (
                                   <div
-                                    className="h-0.5 w-full"
-                                    style={{ backgroundColor: isNow ? 'rgba(0,0,0,0.18)' : c.border }}
+                                    className="lesson-progress-track"
+                                    role="progressbar"
+                                    aria-label="Прогресс пары"
+                                    aria-valuemin={0}
+                                    aria-valuemax={100}
+                                    aria-valuenow={liveStatus.progressPercent}
                                   >
                                     <div
-                                      className="h-full transition-all duration-300"
-                                      style={{
-                                        width: `${liveStatus.progressPercent}%`,
-                                        backgroundColor: isNow ? fg : c.pine,
-                                      }}
+                                      className={`lesson-progress-fill${liveStatus.progressPercent >= 90 ? ' is-ending-soon' : ''}`}
+                                      style={{ width: `${liveStatus.progressPercent}%` }}
                                     />
                                   </div>
                                 )}
