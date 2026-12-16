@@ -132,13 +132,20 @@ export function isSecureRequest(req: RequestLike): boolean {
   return getHeader(req.headers, 'x-forwarded-proto') === 'https' || process.env.VERCEL === '1';
 }
 
+/**
+ * Build the base URL from the public host that received this request.
+ * On Vercel, VERCEL_URL may point at a deployment-specific hostname;
+ * using it for an internal fetch can bypass the public project domain.
+ */
 export function getPublicBaseUrl(req: RequestLike): string {
+  const host = getHeader(req.headers, 'x-forwarded-host') || getHeader(req.headers, 'host');
+  if (host) {
+    const proto = getHeader(req.headers, 'x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
+    return `${proto}://${host}`;
+  }
   const vercelUrl = process.env.VERCEL_URL;
   if (vercelUrl) return `https://${vercelUrl}`;
-  const host = getHeader(req.headers, 'x-forwarded-host') || getHeader(req.headers, 'host');
-  if (!host) throw new Error('Не удалось определить адрес приложения');
-  const proto = getHeader(req.headers, 'x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
-  return `${proto}://${host}`;
+  throw new Error('Не удалось определить адрес приложения');
 }
 
 export function normalizeTeacherName(value: string): string {
