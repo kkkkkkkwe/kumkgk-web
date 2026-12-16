@@ -237,6 +237,7 @@ export default function App() {
 
   // Time simulator state (null = real clock)
   const [simMinutes, setSimMinutes] = useState<number | null>(null);
+  const [showTimePicker, setShowTimePicker] = useState(false);
   const [nowDate, setNowDate] = useState(() => new Date());
 
   // Android Kotlin files viewer state
@@ -1107,27 +1108,39 @@ export default function App() {
             <span className="text-xs" style={{ color: c.textSecondary }}>
               Время на сайте: {formatMinutesToTime(effectiveNowMins)}
             </span>
-            <input
-              aria-label="Тестовое время"
-              type="time"
-              value={formatMinutesToTime(simMinutes ?? realNowMins)}
-              onChange={(event) => {
-                const [hours, minutes] = event.target.value.split(':').map(Number);
-                if (Number.isFinite(hours) && Number.isFinite(minutes)) {
-                  setSimMinutes(hours * 60 + minutes);
-                }
-              }}
-              className="rounded-md border px-2 py-1 text-xs"
-              style={{ backgroundColor: c.surface, color: c.text, borderColor: c.border }}
-            />
+            <button
+              onClick={() => setShowTimePicker((shown) => !shown)}
+              className="rounded-md border px-3 py-2 text-xs font-semibold"
+              style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText, borderColor: c.border }}
+            >
+              {showTimePicker ? 'Скрыть выбор времени' : 'Поменять время'}
+            </button>
             <button
               onClick={() => setSimMinutes(null)}
-              className="rounded-md border px-2.5 py-1 text-xs font-medium"
-              style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText, borderColor: c.border }}
+              className="rounded-md border px-3 py-2 text-xs font-medium"
+              style={{ backgroundColor: c.surface, color: c.textSecondary, borderColor: c.border }}
             >
               Реальное время
             </button>
           </div>
+          {showTimePicker && (
+            <div className="mx-auto mt-2 flex max-w-xl flex-wrap items-center gap-2">
+              <label className="text-xs font-medium" style={{ color: c.textSecondary }}>Выбери время:</label>
+              <input
+                aria-label="Тестовое время"
+                type="time"
+                value={formatMinutesToTime(simMinutes ?? realNowMins)}
+                onChange={(event) => {
+                  const [hours, minutes] = event.target.value.split(':').map(Number);
+                  if (Number.isFinite(hours) && Number.isFinite(minutes)) {
+                    setSimMinutes(hours * 60 + minutes);
+                  }
+                }}
+                className="rounded-md border px-3 py-2 text-sm"
+                style={{ backgroundColor: c.surface, color: c.text, borderColor: c.border }}
+              />
+            </div>
+          )}
           <div className="mx-auto mt-2 flex max-w-xl flex-wrap gap-1.5">
             {timePresets.map((p) => (
               <button
