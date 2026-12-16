@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { TEACHER_ACCOUNTS } from '../src/teacherAccounts';
+import { TEACHER_ACCOUNTS } from '../src/teacherAccounts.js';
 
 export const TEACHER_SESSION_COOKIE = 'kgk_teacher_session';
 export const TEACHER_SESSION_SECONDS = 12 * 60 * 60;
