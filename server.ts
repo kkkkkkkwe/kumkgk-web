@@ -473,6 +473,7 @@ async function startServer() {
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(express.json({ limit: '16kb' }));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -491,8 +492,9 @@ async function startServer() {
   // API hardening: GET/HEAD only, same-origin check when Origin header is present
   app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.setHeader('Allow', 'GET, HEAD');
+    const postApiPaths = new Set(['/teacher-auth', '/push-subscribe', '/teacher-announcement']);
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !(req.method === 'POST' && postApiPaths.has(req.path))) {
+      res.setHeader('Allow', 'GET, HEAD, POST');
       res.status(405).json({ error: 'Метод не поддерживается' });
       return;
     }
@@ -515,6 +517,34 @@ async function startServer() {
 
   const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
   let cachedSchedule: { payload: Record<string, unknown>; expiresAt: number } | null = null;
+
+  app.all('/api/teacher-auth', async (req, res, next) => {
+    try {
+      const handler = (await import('./api/teacher-auth')).default;
+      await handler(req as never, res as never);
+    } catch (error) { next(error); }
+  });
+
+  app.get('/api/push-config', async (req, res, next) => {
+    try {
+      const handler = (await import('./api/push-config')).default;
+      await handler(req as never, res as never);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/push-subscribe', async (req, res, next) => {
+    try {
+      const handler = (await import('./api/push-subscribe')).default;
+      await handler(req as never, res as never);
+    } catch (error) { next(error); }
+  });
+
+  app.post('/api/teacher-announcement', async (req, res, next) => {
+    try {
+      const handler = (await import('./api/teacher-announcement')).default;
+      await handler(req as never, res as never);
+    } catch (error) { next(error); }
+  });
 
   app.get('/api/schedule', async (req, res) => {
     const now = Date.now();

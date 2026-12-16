@@ -59,12 +59,20 @@ import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 import { useCustomBackground } from './useCustomBackground';
 import { usePWAInstall } from './usePWAInstall';
 import { dispatchScheduleNotification, useScheduleNotifications } from './useScheduleNotifications';
+import { TEACHER_ACCOUNTS } from './teacherAccounts';
 
 type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS' | 'CODE';
 type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
 
 function normGroup(s: string) {
   return s.replace(/\s+/g, '').toUpperCase();
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
 
 function readStringArray(key: string, maxItems = 6): string[] {
@@ -183,10 +191,25 @@ export default function App() {
   const [isCachedFallback, setIsCachedFallback] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [userRole, setUserRole] = useState<UserRole>(() =>
-    localStorage.getItem('kgk_role') === 'TEACHER' ? 'TEACHER' : 'STUDENT',
-  );
-  const [selectedGroup, setSelectedGroup] = useState<string | null>(() => localStorage.getItem('kgk_group'));
+  // A teacher role is restored only from a server-verified HttpOnly session, never from localStorage.
+  const [userRole, setUserRole] = useState<UserRole>('STUDENT');
+  const [teacherSession, setTeacherSession] = useState<{ teacher: string } | null>(null);
+  const [showTeacherLogin, setShowTeacherLogin] = useState(false);
+  const [teacherLoginName, setTeacherLoginName] = useState<string>(TEACHER_ACCOUNTS[0]);
+  const [teacherCode, setTeacherCode] = useState('');
+  const [teacherLoginError, setTeacherLoginError] = useState('');
+  const [teacherLoginBusy, setTeacherLoginBusy] = useState(false);
+  const [noticeTarget, setNoticeTarget] = useState<{ group: string; pairNumber: number } | null>(null);
+  const [noticeText, setNoticeText] = useState('Сегодня пары не будет.');
+  const [noticeSending, setNoticeSending] = useState(false);
+  const [noticeFeedback, setNoticeFeedback] = useState('');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState('');
+  const [pushSavedGroup, setPushSavedGroup] = useState<string>(() => localStorage.getItem('kgk_push_group') || '');
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(() => {
+    const fromNotification = new URLSearchParams(window.location.search).get('group');
+    return fromNotification || localStorage.getItem('kgk_group');
+  });
   const [selectedTeacher, setSelectedTeacher] = useState<string | null>(() => localStorage.getItem('kgk_teacher'));
   const [favoriteGroups, setFavoriteGroups] = useState<string[]>(() => readStringArray('kgk_favs', 6));
   const [favoriteTeachers, setFavoriteTeachers] = useState<string[]>(() =>
@@ -311,6 +334,34 @@ export default function App() {
   );
 
   useEffect(() => {
+    let cancelled = false;
+    fetch('/api/teacher-auth', { credentials: 'same-origin', cache: 'no-store' })
+      .then(async (response) => (response.ok ? response.json() : { authenticated: false }))
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.authenticated === true && typeof data.teacher === 'string') {
+          setTeacherSession({ teacher: data.teacher });
+          setSelectedTeacher(data.teacher);
+          localStorage.setItem('kgk_teacher', data.teacher);
+          setUserRole('TEACHER');
+          localStorage.setItem('kgk_role', 'TEACHER');
+        } else {
+          setTeacherSession(null);
+          setUserRole('STUDENT');
+          localStorage.setItem('kgk_role', 'STUDENT');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTeacherSession(null);
+          setUserRole('STUDENT');
+          localStorage.setItem('kgk_role', 'STUDENT');
+        }
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
     loadSchedule(false);
     if (isDevPreview) {
       fetch('/api/android-files')
@@ -348,6 +399,12 @@ export default function App() {
   }, [loadSchedule]);
 
   useEffect(() => {
+    if (selectedGroup) {
+      localStorage.setItem('kgk_group', selectedGroup);
+    }
+  }, [selectedGroup]);
+
+  useEffect(() => {
     localStorage.setItem('kgk_theme', isDark ? 'dark' : 'light');
     const bg = isDark ? '#171716' : '#F7F6F2';
     document.body.style.backgroundColor = bg;
@@ -358,8 +415,70 @@ export default function App() {
   }, [isDark]);
 
   const switchRole = (role: UserRole) => {
-    setUserRole(role);
-    localStorage.setItem('kgk_role', role);
+    if (role === 'TEACHER') {
+      if (!teacherSession) {
+        setTeacherLoginError('');
+        setShowTeacherLogin(true);
+        return;
+      }
+      setSelectedTeacher(teacherSession.teacher);
+      setUserRole('TEACHER');
+      localStorage.setItem('kgk_role', 'TEACHER');
+      return;
+    }
+    setUserRole('STUDENT');
+    localStorage.setItem('kgk_role', 'STUDENT');
+  };
+
+  const handleTeacherLogin = async () => {
+    if (!teacherCode.trim() || teacherLoginBusy) return;
+    setTeacherLoginBusy(true);
+    setTeacherLoginError('');
+    try {
+      const response = await fetch('/api/teacher-auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', teacher: teacherLoginName, code: teacherCode.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok || data?.authenticated !== true) {
+        throw new Error(data?.error || 'Не удалось войти. Проверьте персональный код.');
+      }
+      setTeacherSession({ teacher: data.teacher });
+      setSelectedTeacher(data.teacher);
+      localStorage.setItem('kgk_teacher', data.teacher);
+      setUserRole('TEACHER');
+      localStorage.setItem('kgk_role', 'TEACHER');
+      setPickerTab('TEACHER');
+      setTeacherCode('');
+      setShowTeacherLogin(false);
+      setShowGroupSheet(false);
+    } catch (error) {
+      setTeacherLoginError(error instanceof Error ? error.message : 'Не удалось войти.');
+    } finally {
+      setTeacherLoginBusy(false);
+    }
+  };
+
+  const handleTeacherLogout = async () => {
+    try {
+      await fetch('/api/teacher-auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' }),
+      });
+    } finally {
+      setTeacherSession(null);
+      setUserRole('STUDENT');
+      setSelectedTeacher(null);
+      localStorage.removeItem('kgk_teacher');
+      localStorage.setItem('kgk_role', 'STUDENT');
+      setPickerTab('STUDENT');
+      setShowGroupSheet(false);
+      setNoticeTarget(null);
+    }
   };
 
   const selectGroup = (g: string) => {
@@ -368,10 +487,82 @@ export default function App() {
   };
 
   const selectTeacherProfile = (t: string) => {
+    if (!teacherSession || teacherSession.teacher !== t) return;
     setSelectedTeacher(t);
     localStorage.setItem('kgk_teacher', t);
     setUserRole('TEACHER');
     localStorage.setItem('kgk_role', 'TEACHER');
+  };
+
+  const subscribeToGroupPush = async () => {
+    if (!activeGroup || pushBusy) return;
+    setPushBusy(true);
+    setPushFeedback('');
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+        throw new Error('В этом браузере push-уведомления не поддерживаются.');
+      }
+      const permission = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+      if (permission !== 'granted') throw new Error('Разрешите уведомления в настройках браузера.');
+
+      const configResponse = await fetch('/api/push-config', { cache: 'no-store' });
+      const config = await configResponse.json();
+      if (!configResponse.ok || typeof config.publicKey !== 'string') {
+        throw new Error(config.error || 'Push-уведомления ещё не настроены администратором.');
+      }
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(config.publicKey),
+        });
+      }
+      const response = await fetch('/api/push-subscribe', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group: activeGroup, subscription: subscription.toJSON() }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data?.error || 'Не удалось сохранить подписку на группу.');
+      setPushSavedGroup(data.group || activeGroup);
+      localStorage.setItem('kgk_push_group', data.group || activeGroup);
+      setPushFeedback(`Уведомления для группы ${data.group || activeGroup} включены.`);
+    } catch (error) {
+      setPushFeedback(error instanceof Error ? error.message : 'Не удалось включить уведомления.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const openNoticeComposer = (group: string, pairNumber: number) => {
+    setNoticeTarget({ group, pairNumber });
+    setNoticeText('Сегодня пары не будет.');
+    setNoticeFeedback('');
+  };
+
+  const sendTeacherNotice = async () => {
+    if (!noticeTarget || noticeSending) return;
+    setNoticeSending(true);
+    setNoticeFeedback('');
+    try {
+      const response = await fetch('/api/teacher-announcement', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...noticeTarget, message: noticeText.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data?.error || 'Не удалось отправить уведомление.');
+      setNoticeFeedback(data.message || `Отправлено: ${data.sent || 0}`);
+    } catch (error) {
+      setNoticeFeedback(error instanceof Error ? error.message : 'Не удалось отправить уведомление.');
+    } finally {
+      setNoticeSending(false);
+    }
   };
 
   const openGroupFromTeacher = (g: string) => {
@@ -1020,7 +1211,7 @@ export default function App() {
                           }}
                         >
                           <User className="h-3.5 w-3.5" />
-                          <span>Я учитель</span>
+                          <span>{teacherSession ? 'Кабинет' : 'Я учитель'}</span>
                         </button>
                       </div>
 
@@ -1280,6 +1471,58 @@ export default function App() {
                         )}
                       </div>
                     </div>
+
+                    {!isTeacherMode && activeGroup && (
+                      <div className="mt-3 rounded-lg border p-3" style={{ backgroundColor: c.surface, borderColor: c.border }}>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium">Сообщения от преподавателей</div>
+                            <p className="mt-0.5 text-[11px]" style={{ color: c.textSecondary }}>
+                              Получайте сообщения, адресованные группе {activeGroup}.
+                            </p>
+                          </div>
+                          <button
+                            onClick={subscribeToGroupPush}
+                            disabled={pushBusy}
+                            className="shrink-0 rounded-lg px-3 py-2 text-xs font-medium disabled:opacity-60"
+                            style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
+                          >
+                            {pushBusy ? 'Подключаем…' : pushSavedGroup === activeGroup ? 'Обновить подписку' : 'Включить'}
+                          </button>
+                        </div>
+                        {pushFeedback && <p className="mt-2 text-[11px]" style={{ color: c.pine }}>{pushFeedback}</p>}
+                      </div>
+                    )}
+
+                    {isTeacherMode && teacherSession && (
+                      <div className="mt-3 rounded-lg border p-3" style={{ backgroundColor: c.surface, borderColor: c.border }}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-medium">Сообщить группе</div>
+                            <p className="mt-0.5 text-[11px]" style={{ color: c.textSecondary }}>
+                              Вы вошли как {teacherSession.teacher}. Отправка доступна только вашим парам в расписании.
+                            </p>
+                          </div>
+                          <button onClick={handleTeacherLogout} className="shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium" style={{ borderColor: c.border, color: c.textSecondary }}>
+                            Выйти
+                          </button>
+                        </div>
+                        <div className="mt-3 space-y-2">
+                          {activeLessons.flatMap((lesson) => (lesson.groups ?? []).map((group) => ({ group, pairNumber: lesson.pairNumber, title: lesson.title, timeSpan: lesson.timeSpan }))).map((item) => (
+                            <div key={`${item.pairNumber}-${item.group}`} className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-2" style={{ borderColor: c.border }}>
+                              <div className="min-w-0">
+                                <div className="text-xs font-medium">{item.group} · {formatPairTitle(item.pairNumber)}</div>
+                                <div className="truncate text-[11px]" style={{ color: c.textSecondary }}>{item.timeSpan} · {item.title}</div>
+                              </div>
+                              <button onClick={() => openNoticeComposer(item.group, item.pairNumber)} className="shrink-0 rounded-md px-2.5 py-1.5 text-[11px] font-medium" style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}>
+                                Написать
+                              </button>
+                            </div>
+                          ))}
+                          {activeLessons.every((lesson) => !lesson.groups?.length) && <p className="text-xs" style={{ color: c.textSecondary }}>В расписании на сегодня нет групп для отправки сообщений.</p>}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Live Clock & Status */}
                     <div className="mt-4 flex items-end justify-between gap-4">
@@ -2449,6 +2692,56 @@ export default function App() {
         </nav>
       </div>
 
+      {showTeacherLogin && (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => setShowTeacherLogin(false)}>
+          <div className="w-full max-w-md rounded-t-2xl border p-5 sm:rounded-2xl" style={{ backgroundColor: c.bg, borderColor: c.border }} onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>Вход преподавателя</h2>
+                <p className="mt-1 text-xs" style={{ color: c.textSecondary }}>Выберите своё ФИО и введите личный код доступа.</p>
+              </div>
+              <button onClick={() => setShowTeacherLogin(false)} className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: c.surface }} aria-label="Закрыть"><X className="h-4 w-4" /></button>
+            </div>
+            <label className="mt-4 block text-xs font-medium" htmlFor="teacher-account-select">Преподаватель</label>
+            <select id="teacher-account-select" value={teacherLoginName} onChange={(event) => setTeacherLoginName(event.target.value)} className="mt-1.5 w-full rounded-lg border px-3 py-3 text-sm outline-none" style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}>
+              {TEACHER_ACCOUNTS.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <label className="mt-3 block text-xs font-medium" htmlFor="teacher-personal-code">Персональный код</label>
+            <input id="teacher-personal-code" type="password" autoComplete="current-password" value={teacherCode} onChange={(event) => setTeacherCode(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void handleTeacherLogin(); }} maxLength={64} placeholder="Введите свой код" className="mt-1.5 w-full rounded-lg border px-3 py-3 text-sm outline-none" style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }} />
+            {teacherLoginError && <p className="mt-2 text-xs" style={{ color: c.accent }}>{teacherLoginError}</p>}
+            <button onClick={() => void handleTeacherLogin()} disabled={teacherLoginBusy || teacherCode.trim().length < 8} className="mt-4 w-full rounded-lg px-4 py-3 text-sm font-medium disabled:opacity-60" style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}>
+              {teacherLoginBusy ? 'Проверяем код…' : 'Войти в кабинет'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {noticeTarget && (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => setNoticeTarget(null)}>
+          <div className="w-full max-w-md rounded-t-2xl border p-5 sm:rounded-2xl" style={{ backgroundColor: c.bg, borderColor: c.border }} onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>Сообщение группе {noticeTarget.group}</h2>
+                <p className="mt-1 text-xs" style={{ color: c.textSecondary }}>Пара {formatPairTitle(noticeTarget.pairNumber)} · отправка проверяется по расписанию.</p>
+              </div>
+              <button onClick={() => setNoticeTarget(null)} className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: c.surface }} aria-label="Закрыть"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {[['Сегодня пары не будет', 'Сегодня пары не будет.'], ['Занятие переносится', 'Занятие переносится. О новой дате сообщу дополнительно.'], ['Начнём позже', 'Занятие начнётся позже. Пожалуйста, ожидайте уточнения.']].map(([label, value]) => (
+                <button key={label} onClick={() => setNoticeText(value)} className="rounded-lg border px-2.5 py-1.5 text-[11px] font-medium" style={{ backgroundColor: noticeText === value ? c.accentActiveBg : c.surface, color: noticeText === value ? c.accentActiveText : c.text, borderColor: c.border }}>{label}</button>
+              ))}
+            </div>
+            <textarea value={noticeText} onChange={(event) => setNoticeText(event.target.value)} maxLength={280} rows={4} placeholder="Напишите сообщение группе…" className="mt-3 w-full resize-none rounded-lg border px-3 py-2.5 text-sm outline-none" style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }} />
+            <div className="mt-1 text-right text-[11px]" style={{ color: c.textSecondary }}>{noticeText.length}/280</div>
+            {noticeFeedback && <p className="mt-2 text-xs" style={{ color: c.pine }}>{noticeFeedback}</p>}
+            <button onClick={() => void sendTeacherNotice()} disabled={noticeSending || noticeText.trim().length < 3} className="mt-3 w-full rounded-lg px-4 py-3 text-sm font-medium disabled:opacity-60" style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}>
+              {noticeSending ? 'Отправляем…' : 'Отправить уведомление'}
+            </button>
+            <p className="mt-2 text-[11px]" style={{ color: c.textSecondary }}>Получат только устройства, подписанные на уведомления этой группы.</p>
+          </div>
+        </div>
+      )}
+
       {/* Unified Student/Teacher Picker Modal */}
       {showGroupSheet && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-center">
@@ -2497,16 +2790,22 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => {
+                    if (!teacherSession) {
+                      setTeacherLoginError('');
+                      setShowTeacherLogin(true);
+                      return;
+                    }
                     setPickerTab('TEACHER');
                     setSheetQuery('');
+                    setSelectedTeacher(teacherSession.teacher);
                   }}
                   className="py-2 text-xs font-medium transition-colors"
                   style={{
-                    backgroundColor: pickerTab === 'TEACHER' ? c.accentActiveBg : 'transparent',
-                    color: pickerTab === 'TEACHER' ? c.accentActiveText : c.textSecondary,
+                    backgroundColor: pickerTab === 'TEACHER' && teacherSession ? c.accentActiveBg : 'transparent',
+                    color: pickerTab === 'TEACHER' && teacherSession ? c.accentActiveText : c.textSecondary,
                   }}
                 >
-                  Я учитель · ФИО
+                  {teacherSession ? 'Моё расписание' : 'Вход преподавателя'}
                 </button>
               </div>
 
@@ -2556,7 +2855,7 @@ export default function App() {
 
             <div className="flex-1 space-y-2 overflow-y-auto px-5 py-3">
               {pickerTab === 'TEACHER' ? (
-                filteredSheetTeachers.map((t) => {
+                filteredSheetTeachers.filter((t) => teacherSession && t.name === teacherSession.teacher).map((t) => {
                   const isSel = isTeacherMode && t.name === activeTeacher;
                   const isFav = favoriteTeachers.includes(t.name);
                   const pairCodes = [...new Set(t.slots.map((s) => formatPairCode(s.pairNumber, s.label)))];
