@@ -8,7 +8,7 @@ import {
   sessionCookie,
   verifyTeacherCode,
   type RequestLike,
-} from '../server/teacherAuth';
+} from '../server/teacherAuth.js';
 
 interface ResponseLike {
   setHeader: (name: string, value: string) => void;

@@ -1,5 +1,5 @@
-import { getPublicBaseUrl, getHeader, isSameOrigin, type RequestLike } from '../server/teacherAuth';
-import { supabaseFetch } from '../server/supabase';
+import { getPublicBaseUrl, getHeader, isSameOrigin, type RequestLike } from '../server/teacherAuth.js';
+import { supabaseFetch } from '../server/supabase.js';
 
 interface ResponseLike {
   setHeader: (name: string, value: string) => void;

@@ -6,8 +6,8 @@ import {
   normalizeGroupName,
   normalizeTeacherName,
   type RequestLike,
-} from '../server/teacherAuth';
-import { supabaseFetch } from '../server/supabase';
+} from '../server/teacherAuth.js';
+import { supabaseFetch } from '../server/supabase.js';
 
 interface ResponseLike {
   setHeader: (name: string, value: string) => void;
