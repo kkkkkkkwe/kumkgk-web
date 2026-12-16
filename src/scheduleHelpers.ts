@@ -377,27 +377,28 @@ export function buildDirectoryIndex(schedule: ScheduleData | null): {
   for (const [group, slots] of Object.entries(schedule.groups)) {
     for (const slot of slots) {
       if (slot.isEmpty) continue;
+      const inferredBld = inferBuilding(slot.room || slot.rawRoom, slot.building);
       const dirSlot: DirectorySlot = {
         pairNumber: slot.pairNumber,
         timeSpan: slot.timeSpan,
         group,
         title: slot.title,
         room: slot.room,
-        building: slot.building,
+        building: inferredBld,
         teachers: slot.teachers,
         label: slot.label,
       };
       for (const t of slot.teachers) {
         const key = t.toLowerCase();
-        const existing = teacherMap.get(key) ?? { name: t, building: slot.building, slots: [] };
-        if (!existing.building && slot.building) existing.building = slot.building;
+        const existing = teacherMap.get(key) ?? { name: t, building: inferredBld, slots: [] };
+        if (!existing.building && inferredBld) existing.building = inferredBld;
         existing.slots.push(dirSlot);
         teacherMap.set(key, existing);
       }
       if (slot.rawRoom) {
         const key = slot.rawRoom.toLowerCase();
-        const existing = roomMap.get(key) ?? { name: slot.rawRoom, building: slot.building, slots: [] };
-        if (!existing.building && slot.building) existing.building = slot.building;
+        const existing = roomMap.get(key) ?? { name: slot.rawRoom, building: inferredBld, slots: [] };
+        if (!existing.building && inferredBld) existing.building = inferredBld;
         existing.slots.push(dirSlot);
         roomMap.set(key, existing);
       }
@@ -493,11 +494,85 @@ export function buildTeacherSlots(schedule: ScheduleData | null, teacherName: st
   });
 }
 
-export function computeCampusTransition(prev: LessonSlot | null, next: LessonSlot | null): string | null {
+export function inferBuilding(room: string, explicitBuilding = ''): string {
+  const b = explicitBuilding.trim();
+  if (b) return b;
+  const r = room.trim();
+  if (!r) return '';
+  const numMatch = /(\d+)/.exec(r);
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+    if (n >= 50 && n < 200) return 'Корпус 1';
+    if (n >= 1 && n < 50) return 'Корпус 2';
+  }
+  if (/мастерск|столовая/i.test(r)) return 'Корпус 2';
+  return '';
+}
+
+export interface RoomNavHint {
+  building: string;
+  zoneLabel: string;
+  transitionNote: string | null;
+}
+
+export function getRoomNavHint(
+  slot: LessonSlot,
+  prevSlot: LessonSlot | null = null,
+  breakMinutes: number | null = null,
+): RoomNavHint | null {
+  const building = inferBuilding(slot.room || slot.rawRoom, slot.building);
+  const roomText = (slot.room || slot.rawRoom).toLowerCase();
+  if (!building && !roomText) return null;
+
+  let zoneLabel = '';
+  if (roomText.includes('мастерск')) {
+    zoneLabel = 'учебные мастерские';
+  } else if (roomText.includes('столов')) {
+    zoneLabel = 'столовая · 2 корпус';
+  } else if (roomText.includes('спорт')) {
+    zoneLabel = 'спортивный зал';
+  } else if (roomText.includes('акт')) {
+    zoneLabel = 'актовый зал';
+  } else if (roomText.includes('дистант')) {
+    zoneLabel = 'онлайн-формат';
+  } else if (building.includes('1')) {
+    zoneLabel = 'главный корпус (ауд. 50+)';
+  } else if (building.includes('2')) {
+    zoneLabel = 'второй корпус (ауд. 1–49)';
+  }
+
+  let transitionNote: string | null = null;
+  if (prevSlot && !prevSlot.isEmpty && !slot.isEmpty) {
+    const prevBuilding = inferBuilding(prevSlot.room || prevSlot.rawRoom, prevSlot.building);
+    if (prevBuilding && building && prevBuilding !== building) {
+      if (breakMinutes !== null && breakMinutes <= 10) {
+        transitionNote = `Переход из ${prevBuilding} · перемена ${breakMinutes} мин, выходите сразу`;
+      } else if (breakMinutes !== null && breakMinutes >= 25) {
+        transitionNote = `Переход из ${prevBuilding} · большая перемена ${breakMinutes} мин`;
+      } else {
+        transitionNote = `Переход из ${prevBuilding}`;
+      }
+    }
+  }
+
+  return { building, zoneLabel, transitionNote };
+}
+
+export function computeCampusTransition(
+  prev: LessonSlot | null,
+  next: LessonSlot | null,
+  breakMinutes: number | null = null,
+): string | null {
   if (!prev || !next || prev.isEmpty || next.isEmpty) return null;
-  const b1 = prev.building.trim();
-  const b2 = next.building.trim();
+  const b1 = inferBuilding(prev.room || prev.rawRoom, prev.building);
+  const b2 = inferBuilding(next.room || next.rawRoom, next.building);
   if (!b1 || !b2 || b1 === b2) return null;
+  if (breakMinutes !== null && breakMinutes <= 10) {
+    return `Переход: ${b1} → ${b2} · короткая перемена ${breakMinutes} мин`;
+  }
+  if (breakMinutes !== null && breakMinutes >= 25) {
+    return `Переход: ${b1} → ${b2} · успеете и перейти, и пообедать`;
+  }
   return `Переход: ${b1} → ${b2}`;
 }
 
@@ -513,8 +588,9 @@ export function findFreeRooms(
     for (const slot of slots) {
       if (slot.isEmpty || !slot.rawRoom) continue;
       const key = slot.rawRoom.toLowerCase();
+      const bld = inferBuilding(slot.room || slot.rawRoom, slot.building);
       if (!allRooms.has(key)) {
-        allRooms.set(key, { room: slot.rawRoom, building: slot.building });
+        allRooms.set(key, { room: slot.rawRoom, building: bld });
       }
       if (slot.pairNumber === pairNumber) {
         busyKeys.add(key);
@@ -527,3 +603,177 @@ export function findFreeRooms(
     .map(([, val]) => val)
     .sort((a, b) => a.room.localeCompare(b.room, 'ru'));
 }
+
+export interface CompactSlotSnapshot {
+  pairNumber: number;
+  label: string;
+  timeSpan: string;
+  title: string;
+  teachers: string[];
+  groups: string[];
+  room: string;
+  building: string;
+  rawRoom: string;
+  isEmpty: boolean;
+}
+
+export type SlotDiffKind = 'ADDED' | 'REMOVED' | 'CHANGED';
+
+export interface SlotDiff {
+  pairNumber: number;
+  pairTitle: string;
+  kind: SlotDiffKind;
+  badges: string[];
+  summary: string;
+}
+
+export interface ScheduleDiffResult {
+  totalChanges: number;
+  byPair: Record<number, SlotDiff>;
+  removed: SlotDiff[];
+  items: SlotDiff[];
+}
+
+export function toCompactSnapshots(slots: LessonSlot[] | undefined): CompactSlotSnapshot[] {
+  if (!slots) return [];
+  return slots.map((s) => ({
+    pairNumber: s.pairNumber,
+    label: s.label,
+    timeSpan: s.timeSpan,
+    title: s.title,
+    teachers: [...s.teachers],
+    groups: [...(s.groups ?? [])],
+    room: s.room,
+    building: inferBuilding(s.room || s.rawRoom, s.building),
+    rawRoom: s.rawRoom,
+    isEmpty: s.isEmpty,
+  }));
+}
+
+export function slotsFingerprint(slots: CompactSlotSnapshot[]): string {
+  return slots
+    .map((s) =>
+      [
+        s.pairNumber,
+        s.isEmpty ? '1' : '0',
+        s.timeSpan,
+        s.title,
+        s.rawRoom || s.room,
+        s.building,
+        s.teachers.join(','),
+        s.groups.join(','),
+      ].join('|'),
+    )
+    .join(';;');
+}
+
+export function computeScheduleDiff(
+  prevSlots: CompactSlotSnapshot[] | null | undefined,
+  currSlots: CompactSlotSnapshot[] | null | undefined,
+  isTeacherMode: boolean,
+): ScheduleDiffResult {
+  if (!prevSlots || !currSlots) {
+    return { totalChanges: 0, byPair: {}, removed: [], items: [] };
+  }
+
+  const prevMap = new Map<number, CompactSlotSnapshot>();
+  for (const s of prevSlots) prevMap.set(s.pairNumber, s);
+  const currMap = new Map<number, CompactSlotSnapshot>();
+  for (const s of currSlots) currMap.set(s.pairNumber, s);
+
+  const allPairs = [...new Set([...prevMap.keys(), ...currMap.keys()])].sort((a, b) => a - b);
+  const byPair: Record<number, SlotDiff> = {};
+  const removed: SlotDiff[] = [];
+  const items: SlotDiff[] = [];
+
+  for (const pairNum of allPairs) {
+    const prev = prevMap.get(pairNum);
+    const curr = currMap.get(pairNum);
+    const pairTitle = formatPairTitle(pairNum, curr?.label || prev?.label || '');
+
+    const prevActive = prev && !prev.isEmpty;
+    const currActive = curr && !curr.isEmpty;
+
+    if (!prevActive && currActive && curr) {
+      const diff: SlotDiff = {
+        pairNumber: pairNum,
+        pairTitle,
+        kind: 'ADDED',
+        badges: ['Добавлена пара'],
+        summary: `Назначено: ${curr.title}${curr.rawRoom ? ` (${curr.rawRoom})` : ''}`,
+      };
+      byPair[pairNum] = diff;
+      items.push(diff);
+      continue;
+    }
+
+    if (prevActive && !currActive && prev) {
+      const diff: SlotDiff = {
+        pairNumber: pairNum,
+        pairTitle,
+        kind: 'REMOVED',
+        badges: ['Пара снята'],
+        summary: `Было: ${prev.title}${prev.rawRoom ? ` (${prev.rawRoom})` : ''}`,
+      };
+      byPair[pairNum] = diff;
+      removed.push(diff);
+      items.push(diff);
+      continue;
+    }
+
+    if (prevActive && currActive && prev && curr) {
+      const badges: string[] = [];
+      const parts: string[] = [];
+
+      if (prev.title !== curr.title) {
+        badges.push('Замена предмета');
+        parts.push(`Предмет: ${prev.title} → ${curr.title}`);
+      }
+      const prevRoom = prev.rawRoom || prev.room;
+      const currRoom = curr.rawRoom || curr.room;
+      if (prevRoom !== currRoom) {
+        badges.push('Смена кабинета');
+        parts.push(`Кабинет: ${prevRoom || '—'} → ${currRoom || '—'}`);
+      }
+      if (prev.timeSpan !== curr.timeSpan) {
+        badges.push('Новое время');
+        parts.push(`Время: ${prev.timeSpan || '—'} → ${curr.timeSpan || '—'}`);
+      }
+      if (isTeacherMode) {
+        const g1 = prev.groups.join(', ');
+        const g2 = curr.groups.join(', ');
+        if (g1 !== g2) {
+          badges.push('Другие группы');
+          parts.push(`Группы: ${g1 || '—'} → ${g2 || '—'}`);
+        }
+      } else {
+        const t1 = prev.teachers.join(', ');
+        const t2 = curr.teachers.join(', ');
+        if (t1 !== t2) {
+          badges.push('Замена преподавателя');
+          parts.push(`Преподаватель: ${t1 || '—'} → ${t2 || '—'}`);
+        }
+      }
+
+      if (badges.length > 0) {
+        const diff: SlotDiff = {
+          pairNumber: pairNum,
+          pairTitle,
+          kind: 'CHANGED',
+          badges,
+          summary: parts.join(' · '),
+        };
+        byPair[pairNum] = diff;
+        items.push(diff);
+      }
+    }
+  }
+
+  return {
+    totalChanges: items.length,
+    byPair,
+    removed,
+    items,
+  };
+}
+

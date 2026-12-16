@@ -62,7 +62,11 @@ function decodeEntities(input: string): string {
     .replace(/&mdash;/gi, '—')
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n);
+      if (!Number.isInteger(code) || code < 32 || code > 0x10ffff) return ' ';
+      return String.fromCodePoint(code);
+    })
     .replace(/\u00A0/g, ' ');
 }
 
@@ -142,6 +146,17 @@ function parseRoomAndBuilding(raw: string): {
     }
   }
 
+  if (!building) {
+    const numMatch = /(\d+)/.exec(room);
+    if (numMatch) {
+      const roomNum = Number(numMatch[1]);
+      if (roomNum >= 50 && roomNum < 200) building = 'Корпус 1';
+      else if (roomNum >= 1 && roomNum < 50) building = 'Корпус 2';
+    } else if (/мастерск|столовая/i.test(room)) {
+      building = 'Корпус 2';
+    }
+  }
+
   const joined = [room, building].filter(Boolean).join(' · ');
   const rawRoom = joined || rawParts.join(' ').trim();
   const cleanedText = working
@@ -169,7 +184,7 @@ function extractTeachers(text: string): { teachers: string[]; cleaned: string } 
 }
 
 function normGroup(s: string): string {
-  return s.replace(/\s+/g, '').toUpperCase();
+  return s.replace(/\s+/g, '').toUpperCase().slice(0, 40);
 }
 
 function parseScheduleHtml(html: string) {
@@ -210,7 +225,7 @@ function parseScheduleHtml(html: string) {
   const rows = tableHtml.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
   const bells: BellPeriod[] = [];
   let columnMetas: ColumnMeta[] = [];
-  const groups: Record<string, LessonSlot[]> = {};
+  const groups: Record<string, LessonSlot[]> = Object.create(null);
   const dashRe = /^[-–—.\s]*$/;
 
   for (const rowHtml of rows) {
@@ -270,7 +285,9 @@ function parseScheduleHtml(html: string) {
     }
 
     const groupName = normGroup(firstCellText);
-    if (!groupName) continue;
+    if (!groupName || groupName === '__PROTO__' || groupName === 'CONSTRUCTOR' || groupName === 'PROTOTYPE') {
+      continue;
+    }
 
     const activeCols = columnMetas.length > 0
       ? columnMetas.filter((m) => !m.isSpacer)
@@ -371,72 +388,233 @@ function parseScheduleHtml(html: string) {
   };
 }
 
+const UPSTREAM_URL = 'https://kumgk.ru/raspisanie-zanyatij';
+const ALLOWED_UPSTREAM_HOSTS = new Set(['kumgk.ru', 'www.kumgk.ru']);
+const MAX_UPSTREAM_BYTES = 5 * 1024 * 1024;
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 30;
+const CACHE_TTL_MS = 20_000;
+
+async function fetchSafeUpstreamHtml(): Promise<string> {
+  let currentUrl = UPSTREAM_URL;
+  for (let hop = 0; hop <= 2; hop++) {
+    const parsedUrl = new URL(currentUrl);
+    if (parsedUrl.protocol !== 'https:' || !ALLOWED_UPSTREAM_HOSTS.has(parsedUrl.hostname)) {
+      throw new Error('Blocked upstream redirect target');
+    }
+
+    const response = await fetch(currentUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Android) KumGKSchedule/2.1',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) throw new Error('Invalid redirect');
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
+    if (!response.ok) {
+      throw new Error(`Upstream status ${response.status}`);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+      throw new Error('Unexpected upstream content-type');
+    }
+
+    const declaredLength = Number(response.headers.get('content-length') || '0');
+    if (declaredLength > MAX_UPSTREAM_BYTES) {
+      throw new Error('Upstream response too large');
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      const text = await response.text();
+      if (Buffer.byteLength(text, 'utf8') > MAX_UPSTREAM_BYTES) {
+        throw new Error('Upstream response too large');
+      }
+      return text;
+    }
+
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_UPSTREAM_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Upstream response exceeded size cap');
+        }
+        chunks.push(value);
+      }
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8').decode(merged);
+  }
+  throw new Error('Too many redirects');
+}
+
 async function startServer() {
   const app = express();
   const isProd = process.env.NODE_ENV === 'production';
 
-  app.get('/api/schedule', async (_req, res) => {
-    try {
-      const response = await fetch('https://kumgk.ru/raspisanie-zanyatij', {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Android) KumGKSchedule/2.1',
-          Accept: 'text/html,application/xhtml+xml',
-        },
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) {
-        res.status(502).json({ error: `kumgk.ru вернул HTTP ${response.status}` });
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    if (isProd) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
+      );
+    }
+    next();
+  });
+
+  // API hardening: GET/HEAD only, same-origin check when Origin header is present
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD');
+      res.status(405).json({ error: 'Метод не поддерживается' });
+      return;
+    }
+    const origin = req.headers.origin;
+    const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+    if (origin) {
+      try {
+        const originHost = new URL(origin).host;
+        if (!host || originHost !== host) {
+          res.status(403).json({ error: 'Доступ с внешнего домена запрещён' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'Некорректный заголовок Origin' });
         return;
       }
-      const html = await response.text();
-      const parsed = parseScheduleHtml(html);
-      res.json({ ...parsed, fetchedAtMs: Date.now() });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Ошибка загрузки kumgk.ru';
-      res.status(502).json({ error: msg });
     }
+    next();
   });
 
-  app.get('/api/android-files', (_req, res) => {
-    const baseDir = path.join(__dirname, 'android-project/app/src/main/java/ru/kumgk/schedule');
-    const names = ['Parser.kt', 'Screens.kt', 'MainActivity.kt', 'Theme.kt'];
-    const files: Record<string, string> = {};
-    for (const name of names) {
-      const p = path.join(baseDir, name);
-      if (fs.existsSync(p)) {
-        files[name] = fs.readFileSync(p, 'utf8');
+  const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+  let cachedSchedule: { payload: Record<string, unknown>; expiresAt: number } | null = null;
+
+  app.get('/api/schedule', async (req, res) => {
+    const now = Date.now();
+    if (rateLimitMap.size > 500) {
+      for (const [k, v] of rateLimitMap.entries()) {
+        if (v.resetAt <= now) rateLimitMap.delete(k);
       }
     }
-    res.json({ files });
-  });
+    const ip = req.ip || 'unknown';
+    const current = rateLimitMap.get(ip);
+    if (!current || current.resetAt <= now) {
+      rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    } else {
+      current.count += 1;
+      if (current.count > RATE_MAX_REQUESTS) {
+        res.setHeader('Retry-After', '60');
+        res.status(429).json({ error: 'Слишком много запросов. Повторите через минуту.' });
+        return;
+      }
+    }
 
-  app.get('/api/project-zip-b64', (_req, res) => {
-    const zipPath = path.join(__dirname, 'public/project.zip');
-    if (!fs.existsSync(zipPath)) {
-      res.status(404).json({ error: 'project.zip не найден' });
+    if (cachedSchedule && cachedSchedule.expiresAt > now) {
+      res.json(cachedSchedule.payload);
       return;
     }
-    const buf = fs.readFileSync(zipPath);
-    res.json({
-      filename: 'project.zip',
-      size: buf.length,
-      base64: buf.toString('base64'),
-    });
+
+    try {
+      const html = await fetchSafeUpstreamHtml();
+      const parsed = parseScheduleHtml(html);
+      const payload = { ...parsed, fetchedAtMs: now };
+      cachedSchedule = { payload, expiresAt: now + CACHE_TTL_MS };
+      res.json(payload);
+    } catch {
+      if (cachedSchedule) {
+        res.json(cachedSchedule.payload);
+        return;
+      }
+      res.status(502).json({ error: 'Не удалось загрузить расписание с сайта колледжа' });
+    }
   });
 
-  app.get('/api/web-zip-b64', (_req, res) => {
-    const zipPath = path.join(__dirname, 'public/web-vercel.zip');
-    if (!fs.existsSync(zipPath)) {
-      res.status(404).json({ error: 'web-vercel.zip не найден' });
-      return;
-    }
-    const buf = fs.readFileSync(zipPath);
-    res.json({
-      filename: 'web-vercel.zip',
-      size: buf.length,
-      base64: buf.toString('base64'),
+  if (!isProd) {
+    app.get('/api/android-files', (_req, res) => {
+      const baseDir = path.join(__dirname, 'android-project/app/src/main/java/ru/kumgk/schedule');
+      const names = [
+        'Parser.kt',
+        'Screens.kt',
+        'MainActivity.kt',
+        'ScheduleWidgetProvider.kt',
+        'ScheduleCheckJobService.kt',
+        'Theme.kt',
+      ];
+      const files: Record<string, string> = {};
+      for (const name of names) {
+        const p = path.join(baseDir, name);
+        if (fs.existsSync(p)) {
+          files[name] = fs.readFileSync(p, 'utf8');
+        }
+      }
+      res.json({ files });
     });
-  });
+
+    app.get('/api/project-zip-b64', (_req, res) => {
+      const zipPath = path.join(__dirname, 'public/project.zip');
+      if (!fs.existsSync(zipPath)) {
+        res.status(404).json({ error: 'project.zip не найден' });
+        return;
+      }
+      const buf = fs.readFileSync(zipPath);
+      res.json({
+        filename: 'project.zip',
+        size: buf.length,
+        base64: buf.toString('base64'),
+      });
+    });
+
+    app.get('/api/web-zip-b64', (_req, res) => {
+      const zipPath = path.join(__dirname, 'public/web-vercel.zip');
+      if (!fs.existsSync(zipPath)) {
+        res.status(404).json({ error: 'web-vercel.zip не найден' });
+        return;
+      }
+      const buf = fs.readFileSync(zipPath);
+      res.json({
+        filename: 'web-vercel.zip',
+        size: buf.length,
+        base64: buf.toString('base64'),
+      });
+    });
+  } else {
+    // Block internal dev archives and debug screenshot assets in production
+    app.use((req, res, next) => {
+      const reqPath = req.path.toLowerCase();
+      if (reqPath.endsWith('.zip') || reqPath.startsWith('/assets/aistudio')) {
+        res.status(404).end();
+        return;
+      }
+      next();
+    });
+  }
 
   app.use(express.static(path.join(__dirname, 'public')));
 

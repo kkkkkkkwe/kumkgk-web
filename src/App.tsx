@@ -1,8 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  Bell,
+  BellOff,
+  BellRing,
+  Building2,
   Calendar,
   Check,
   ChevronDown,
@@ -12,10 +16,12 @@ import {
   Download,
   FileCode2,
   GraduationCap,
+  MapPin,
   Moon,
   Pencil,
   RefreshCw,
   Search,
+  Sparkles,
   Star,
   Sun,
   User,
@@ -25,9 +31,11 @@ import {
 import {
   buildDirectoryIndex,
   buildTeacherSlots,
+  CompactSlotSnapshot,
   computeBreakBetween,
   computeCampusTransition,
   computeLiveStatus,
+  computeScheduleDiff,
   DirectoryEntry,
   findFreeRooms,
   formatMinutesRemaining,
@@ -36,13 +44,17 @@ import {
   formatPairTitle,
   getCourseNumber,
   getInnerBreak,
+  getRoomNavHint,
   getVisibleSlots,
   parseSpanMinutes,
   ScheduleData,
+  slotsFingerprint,
+  toCompactSnapshots,
   UserRole,
 } from './scheduleHelpers';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 import { usePWAInstall } from './usePWAInstall';
+import { dispatchScheduleNotification, useScheduleNotifications } from './useScheduleNotifications';
 
 type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS' | 'CODE';
 type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
@@ -51,23 +63,119 @@ function normGroup(s: string) {
   return s.replace(/\s+/g, '').toUpperCase();
 }
 
+function readStringArray(key: string, maxItems = 6): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((s) => s.slice(0, 80))
+      .slice(0, maxItems);
+  } catch {
+    return [];
+  }
+}
+
+function readNotesMap(key: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const safe: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (typeof v === 'string' && v.trim()) {
+        safe[k.slice(0, 120)] = v.slice(0, 500);
+      }
+    }
+    return safe;
+  } catch {
+    return {};
+  }
+}
+
+function readCachedSchedule(key: string): ScheduleData | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      !('groups' in parsed) ||
+      !('bells' in parsed)
+    ) {
+      return null;
+    }
+    const candidate = parsed as ScheduleData;
+    if (!candidate.groups || typeof candidate.groups !== 'object' || !Array.isArray(candidate.bells)) {
+      return null;
+    }
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+interface DiffSnapshotRecord {
+  prevSlots: CompactSlotSnapshot[] | null;
+  currSlots: CompactSlotSnapshot[];
+  dismissed: boolean;
+}
+
+const DIFF_STORE_KEY = 'kgk_diff_store_v1';
+const LAST_SEEN_DATE_KEY = 'kgk_last_seen_date';
+const LAST_NOTIFIED_SIG_KEY = 'kgk_last_notified_sig';
+
+function readDiffStore(): Record<string, DiffSnapshotRecord> {
+  try {
+    const raw = localStorage.getItem(DIFF_STORE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, DiffSnapshotRecord> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (!v || typeof v !== 'object' || !Array.isArray((v as DiffSnapshotRecord).currSlots)) continue;
+      out[k.slice(0, 140)] = {
+        prevSlots: Array.isArray((v as DiffSnapshotRecord).prevSlots)
+          ? (v as DiffSnapshotRecord).prevSlots
+          : null,
+        currSlots: (v as DiffSnapshotRecord).currSlots,
+        dismissed: Boolean((v as DiffSnapshotRecord).dismissed),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeDiffStore(store: Record<string, DiffSnapshotRecord>) {
+  try {
+    // Keep at most 20 most recent snapshot entries to bound localStorage usage
+    const entries = Object.entries(store);
+    const trimmed = entries.length > 20 ? Object.fromEntries(entries.slice(-20)) : store;
+    localStorage.setItem(DIFF_STORE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export default function App() {
   const { isInstalled, isIOS } = usePWAInstall();
   const isDevPreview =
+    import.meta.env.DEV &&
     typeof window !== 'undefined' &&
     (window.location.hostname.includes('ais-dev-') ||
       window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1' ||
-      new URLSearchParams(window.location.search).get('dev') === '1');
+      window.location.hostname === '127.0.0.1');
   const [isDark, setIsDark] = useState(() => localStorage.getItem('kgk_theme') === 'dark');
-  const [schedule, setSchedule] = useState<ScheduleData | null>(() => {
-    try {
-      const raw = localStorage.getItem('kgk_cached_schedule');
-      return raw ? (JSON.parse(raw) as ScheduleData) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [schedule, setSchedule] = useState<ScheduleData | null>(() => readCachedSchedule('kgk_cached_schedule'));
   const [isCachedFallback, setIsCachedFallback] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -76,30 +184,11 @@ export default function App() {
   );
   const [selectedGroup, setSelectedGroup] = useState<string | null>(() => localStorage.getItem('kgk_group'));
   const [selectedTeacher, setSelectedTeacher] = useState<string | null>(() => localStorage.getItem('kgk_teacher'));
-  const [favoriteGroups, setFavoriteGroups] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem('kgk_favs');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [favoriteTeachers, setFavoriteTeachers] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem('kgk_fav_teachers');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [notesMap, setNotesMap] = useState<Record<string, string>>(() => {
-    try {
-      const raw = localStorage.getItem('kgk_notes');
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [favoriteGroups, setFavoriteGroups] = useState<string[]>(() => readStringArray('kgk_favs', 6));
+  const [favoriteTeachers, setFavoriteTeachers] = useState<string[]>(() =>
+    readStringArray('kgk_fav_teachers', 6),
+  );
+  const [notesMap, setNotesMap] = useState<Record<string, string>>(() => readNotesMap('kgk_notes'));
   const [activeTab, setActiveTab] = useState<AppTab>('SCHEDULE');
   const [showGroupSheet, setShowGroupSheet] = useState(false);
   const [pickerTab, setPickerTab] = useState<UserRole>(userRole);
@@ -123,44 +212,87 @@ export default function App() {
 
   // Android Kotlin files viewer state
   const [androidFiles, setAndroidFiles] = useState<Record<string, string>>({});
-  const [activeKtFile, setActiveKtFile] = useState<'Parser.kt' | 'Screens.kt' | 'MainActivity.kt' | 'Theme.kt'>('Parser.kt');
+  const [activeKtFile, setActiveKtFile] = useState<
+    | 'Parser.kt'
+    | 'Screens.kt'
+    | 'MainActivity.kt'
+    | 'ScheduleWidgetProvider.kt'
+    | 'ScheduleCheckJobService.kt'
+    | 'Theme.kt'
+  >('Parser.kt');
   const [copiedKey, setCopiedKey] = useState('');
   const [downloadingZip, setDownloadingZip] = useState<'' | 'android' | 'web'>('');
   const [readyZip, setReadyZip] = useState<{ url: string; kb: number; filename: string } | null>(null);
 
-  const loadSchedule = async () => {
-    setLoading(true);
-    setError('');
+  // Schedule diff & notifications state
+  const [diffStore, setDiffStore] = useState<Record<string, DiffSnapshotRecord>>(() => readDiffStore());
+  const [newDayNotice, setNewDayNotice] = useState('');
+  const { notifySupported, notifyEnabled, noticeHint, clearNoticeHint, toggleNotifications } =
+    useScheduleNotifications();
+  const lastPollAtRef = useRef<number>(Date.now());
+
+  const applyFetchedSchedule = useCallback((data: ScheduleData, fromBackground = false) => {
+    setSchedule(data);
+    setIsCachedFallback(false);
+    lastPollAtRef.current = Date.now();
     try {
-      const res = await fetch('/api/schedule');
-      if (!res.ok) throw new Error(`Ошибка загрузки (${res.status})`);
-      const data: ScheduleData = await res.json();
-      setSchedule(data);
-      setIsCachedFallback(false);
-      try {
-        localStorage.setItem('kgk_cached_schedule', JSON.stringify(data));
-      } catch {
-        // Ignore storage quota errors
-      }
-    } catch (err) {
-      let hasCached = false;
-      try {
-        hasCached = Boolean(localStorage.getItem('kgk_cached_schedule'));
-      } catch {
-        hasCached = false;
-      }
-      if (hasCached) {
-        setIsCachedFallback(true);
-      } else {
-        setError(err instanceof Error ? err.message : 'Не удалось загрузить расписание с kumgk.ru');
-      }
-    } finally {
-      setLoading(false);
+      localStorage.setItem('kgk_cached_schedule', JSON.stringify(data));
+    } catch {
+      // Ignore storage quota errors
     }
-  };
+
+    if (data.dateIso) {
+      try {
+        const prevDate = localStorage.getItem(LAST_SEEN_DATE_KEY);
+        if (prevDate && prevDate !== data.dateIso) {
+          setNewDayNotice(
+            `Появилось расписание на ${data.dateText || data.dateIso}${data.weekdayText ? ` (${data.weekdayText})` : ''}`,
+          );
+        }
+        localStorage.setItem(LAST_SEEN_DATE_KEY, data.dateIso);
+      } catch {
+        // ignore
+      }
+    }
+    if (fromBackground) {
+      // Nothing extra needed here; snapshot effect below handles diff + notification
+    }
+  }, []);
+
+  const loadSchedule = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError('');
+      }
+      try {
+        const res = await fetch('/api/schedule');
+        if (!res.ok) throw new Error(`Ошибка загрузки (${res.status})`);
+        const data: ScheduleData = await res.json();
+        applyFetchedSchedule(data, silent);
+      } catch (err) {
+        if (!silent) {
+          let hasCached = false;
+          try {
+            hasCached = Boolean(localStorage.getItem('kgk_cached_schedule'));
+          } catch {
+            hasCached = false;
+          }
+          if (hasCached) {
+            setIsCachedFallback(true);
+          } else {
+            setError(err instanceof Error ? err.message : 'Не удалось загрузить расписание с kumgk.ru');
+          }
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [applyFetchedSchedule],
+  );
 
   useEffect(() => {
-    loadSchedule();
+    loadSchedule(false);
     if (isDevPreview) {
       fetch('/api/android-files')
         .then((r) => r.json())
@@ -169,12 +301,32 @@ export default function App() {
         })
         .catch(() => {});
     }
-  }, [isDevPreview]);
+  }, [isDevPreview, loadSchedule]);
 
   useEffect(() => {
     const id = setInterval(() => setNowDate(new Date()), 5000);
     return () => clearInterval(id);
   }, []);
+
+  // Periodic background refresh for open Web/PWA tabs (every 10 min + on tab focus if stale)
+  useEffect(() => {
+    const pollId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadSchedule(true);
+      }
+    }, 10 * 60 * 1000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastPollAtRef.current > 3 * 60 * 1000) {
+        loadSchedule(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(pollId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [loadSchedule]);
 
   useEffect(() => {
     localStorage.setItem('kgk_theme', isDark ? 'dark' : 'light');
@@ -228,7 +380,8 @@ export default function App() {
   };
 
   const saveNote = (key: string, text: string) => {
-    const trimmed = text.trim();
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return;
+    const trimmed = text.trim().slice(0, 500);
     const next = { ...notesMap };
     if (!trimmed) {
       delete next[key];
@@ -320,6 +473,110 @@ export default function App() {
     () => (isTeacherMode ? [...new Set(activeLessons.map((s) => s.building).filter(Boolean))] : []),
     [isTeacherMode, activeLessons],
   );
+
+  // Diff snapshot tracking + notifications when selected entity updates
+  const snapshotKey =
+    schedule && currentEntity
+      ? `${schedule.dateIso ?? 'nodate'}_${userRole}_${currentEntity}`
+      : null;
+
+  useEffect(() => {
+    if (!schedule || !currentEntity || !snapshotKey || !rawSlots) return;
+    const nextSnap = toCompactSnapshots(rawSlots);
+    const nextFp = slotsFingerprint(nextSnap);
+    const persisted = readDiffStore();
+    const existing = persisted[snapshotKey];
+
+    if (!existing) {
+      const updated = {
+        ...persisted,
+        [snapshotKey]: { prevSlots: null, currSlots: nextSnap, dismissed: false },
+      };
+      writeDiffStore(updated);
+      setDiffStore(updated);
+    } else if (slotsFingerprint(existing.currSlots) !== nextFp) {
+      const updated = {
+        ...persisted,
+        [snapshotKey]: {
+          prevSlots: existing.currSlots,
+          currSlots: nextSnap,
+          dismissed: false,
+        },
+      };
+      writeDiffStore(updated);
+      setDiffStore(updated);
+    }
+
+    if (notifyEnabled) {
+      const sig = `${snapshotKey}|${nextFp}`;
+      try {
+        const prevSig = localStorage.getItem(LAST_NOTIFIED_SIG_KEY);
+        if (prevSig && prevSig !== sig) {
+          const prevKeyPart = prevSig.split('|')[0] ?? '';
+          const prevDatePart = prevKeyPart.split('_')[0] ?? '';
+          const currDatePart = snapshotKey.split('_')[0] ?? '';
+          if (prevDatePart !== currDatePart && schedule.dateText) {
+            const count = nextSnap.filter((s) => !s.isEmpty).length;
+            dispatchScheduleNotification(
+              `Новое расписание на ${schedule.dateText}`,
+              `${currentEntity}: ${count} пар (${schedule.weekdayText || 'учебный день'})`,
+            );
+          } else if (
+            prevKeyPart === snapshotKey &&
+            existing &&
+            slotsFingerprint(existing.currSlots) !== nextFp
+          ) {
+            const diff = computeScheduleDiff(existing.currSlots, nextSnap, isTeacherMode);
+            if (diff.totalChanges > 0) {
+              dispatchScheduleNotification(
+                `Изменения для ${currentEntity}`,
+                diff.items
+                  .slice(0, 2)
+                  .map((i) => `${i.pairTitle}: ${i.summary}`)
+                  .join(' · '),
+              );
+            }
+          }
+        }
+        localStorage.setItem(LAST_NOTIFIED_SIG_KEY, sig);
+      } catch {
+        // ignore
+      }
+    }
+  }, [schedule, currentEntity, snapshotKey, rawSlots, notifyEnabled, isTeacherMode]);
+
+  const scheduleDiff = useMemo(() => {
+    if (!snapshotKey) return { totalChanges: 0, byPair: {}, removed: [], items: [] };
+    const rec = diffStore[snapshotKey];
+    if (!rec || !rec.prevSlots || rec.dismissed) {
+      return { totalChanges: 0, byPair: {}, removed: [], items: [] };
+    }
+    return computeScheduleDiff(rec.prevSlots, rec.currSlots, isTeacherMode);
+  }, [snapshotKey, diffStore, isTeacherMode]);
+
+  const dismissDiffBanner = () => {
+    if (!snapshotKey) return;
+    setDiffStore((prevStore) => {
+      const rec = prevStore[snapshotKey];
+      if (!rec) return prevStore;
+      const updated = {
+        ...prevStore,
+        [snapshotKey]: { ...rec, dismissed: true },
+      };
+      writeDiffStore(updated);
+      return updated;
+    });
+  };
+
+  const campusStats = useMemo(() => {
+    let k1 = 0;
+    let k2 = 0;
+    for (const r of directory.rooms) {
+      if (r.building.includes('1')) k1 += 1;
+      else if (r.building.includes('2')) k2 += 1;
+    }
+    return { k1, k2 };
+  }, [directory.rooms]);
 
   const todayIso = useMemo(() => {
     const y = nowDate.getFullYear();
@@ -680,7 +937,7 @@ export default function App() {
                     {error}
                   </p>
                   <button
-                    onClick={loadSchedule}
+                    onClick={() => loadSchedule(false)}
                     className="mt-4 rounded-lg px-4 py-2 text-xs font-medium"
                     style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
                   >
@@ -764,7 +1021,30 @@ export default function App() {
                           </button>
                         )}
                         <button
-                          onClick={loadSchedule}
+                          onClick={toggleNotifications}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border"
+                          style={{
+                            backgroundColor: notifyEnabled ? c.accentActiveBg : c.surface,
+                            borderColor: notifyEnabled ? c.accentActiveBg : c.border,
+                          }}
+                          title={
+                            notifyEnabled
+                              ? 'Уведомления об обновлениях включены'
+                              : notifySupported === 'denied'
+                                ? 'Уведомления заблокированы в браузере'
+                                : 'Включить уведомления об обновлениях'
+                          }
+                        >
+                          {notifyEnabled ? (
+                            <BellRing className="h-4 w-4" style={{ color: c.accentActiveText }} />
+                          ) : notifySupported === 'denied' ? (
+                            <BellOff className="h-4 w-4" style={{ color: c.textSecondary }} />
+                          ) : (
+                            <Bell className="h-4 w-4" style={{ color: c.textSecondary }} />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => loadSchedule(false)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border"
                           style={{ backgroundColor: c.surface, borderColor: c.border }}
                           title="Обновить"
@@ -788,6 +1068,60 @@ export default function App() {
                         </button>
                       </div>
                     </div>
+
+                    {noticeHint && (
+                      <div
+                        className="mt-2.5 flex items-start justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+                        style={{ backgroundColor: c.surface, borderColor: c.border, color: c.textSoft }}
+                      >
+                        <span>{noticeHint}</span>
+                        <button onClick={clearNoticeHint} className="shrink-0 opacity-70 hover:opacity-100">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {newDayNotice && (
+                      <div
+                        className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+                        style={{ backgroundColor: c.surface, borderColor: c.pine, color: c.pine }}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                          <span>{newDayNotice}</span>
+                        </div>
+                        <button onClick={() => setNewDayNotice('')} className="shrink-0 opacity-80 hover:opacity-100">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {scheduleDiff.totalChanges > 0 && (
+                      <div
+                        className="mt-2.5 rounded-lg border p-3"
+                        style={{ backgroundColor: c.surface, borderColor: c.accent }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium" style={{ color: c.accent }}>
+                            Что поменялось · {scheduleDiff.totalChanges}
+                          </span>
+                          <button
+                            onClick={dismissDiffBanner}
+                            className="rounded border px-2 py-0.5 text-[11px] font-medium"
+                            style={{ borderColor: c.border, color: c.textSecondary }}
+                          >
+                            Понятно
+                          </button>
+                        </div>
+                        <ul className="mt-1.5 space-y-1 text-xs" style={{ color: c.textSoft }}>
+                          {scheduleDiff.items.map((item) => (
+                            <li key={item.pairNumber}>
+                              <strong style={{ color: c.text }}>{item.pairTitle}:</strong> {item.summary}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                     <div className="mt-3">
                       <p className="text-xs" style={{ color: c.textSecondary }}>
@@ -1054,7 +1388,7 @@ export default function App() {
                           gap && isBreakNow
                             ? Math.max(0, Math.min(100, Math.round(((effectiveNowMins - gap[0]) * 100) / Math.max(1, gap[2]))))
                             : 0;
-                        const campusTransition = isTeacherMode ? computeCampusTransition(prevSlot, slot) : null;
+                        const campusTransition = computeCampusTransition(prevSlot, slot, gap?.[2] ?? null);
 
                         const span = parseSpanMinutes(slot.timeSpan);
                         const isNow =
@@ -1076,6 +1410,8 @@ export default function App() {
                         const fgMuted = isNow ? 'rgba(247,246,242,0.78)' : c.textSecondary;
                         const slotNoteKey = `${notePrefix}_${slot.pairNumber}`;
                         const slotNote = notesMap[slotNoteKey] ?? '';
+                        const slotDiff = scheduleDiff.byPair[slot.pairNumber];
+                        const navHint = getRoomNavHint(slot, prevSlot, gap?.[2] ?? null);
 
                         return (
                           <React.Fragment key={slot.pairNumber}>
@@ -1160,6 +1496,11 @@ export default function App() {
                                   <Coffee className="h-4 w-4" />
                                   <span>Окно · свободное время</span>
                                 </div>
+                                {slotDiff && (
+                                  <div className="mt-2 text-xs font-medium" style={{ color: c.accent }}>
+                                    {slotDiff.badges.join(' · ')} · {slotDiff.summary}
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <div
@@ -1232,6 +1573,23 @@ export default function App() {
                                     {slot.title}
                                   </h2>
 
+                                  {slotDiff && (
+                                    <div
+                                      className="mt-2 rounded-md border px-2.5 py-1.5 text-xs"
+                                      style={{
+                                        backgroundColor: isNow ? 'rgba(255,255,255,0.12)' : c.surfaceMuted,
+                                        borderColor: isNow ? 'rgba(255,255,255,0.3)' : c.accent,
+                                        color: isNow ? fg : c.text,
+                                      }}
+                                    >
+                                      <span className="font-medium" style={{ color: isNow ? fg : c.accent }}>
+                                        {slotDiff.badges.join(' · ')}
+                                      </span>
+                                      <span className="mx-1.5 opacity-60">·</span>
+                                      <span style={{ color: isNow ? fg : c.textSoft }}>{slotDiff.summary}</span>
+                                    </div>
+                                  )}
+
                                   {slot.details.length > 0 && (
                                     <p className="mt-1 text-sm" style={{ color: fgMuted }}>
                                       {slot.details.join(' · ')}
@@ -1297,28 +1655,34 @@ export default function App() {
                                     className="mt-3.5 flex items-center justify-between border-t pt-2.5 text-xs"
                                     style={{ borderColor: isNow ? 'rgba(255,255,255,0.18)' : c.borderSubtle }}
                                   >
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                       {slot.rawRoom ? (
                                         <button
                                           onClick={() => openRoomInDir(slot.rawRoom)}
-                                          className="font-medium hover:underline"
+                                          className="inline-flex items-center gap-1 font-medium hover:underline"
                                           style={{ color: fg }}
                                         >
-                                          {slot.room || slot.rawRoom}
+                                          <MapPin className="h-3 w-3 opacity-70" />
+                                          <span>{slot.room || slot.rawRoom}</span>
                                         </button>
                                       ) : null}
-                                      {slot.building && (
+                                      {navHint?.building && (
                                         <span
                                           className="font-medium"
                                           style={{
                                             color: isNow
                                               ? fg
-                                              : slot.building.includes('1')
+                                              : navHint.building.includes('1')
                                                 ? c.pine
                                                 : c.accent,
                                           }}
                                         >
-                                          {slot.building}
+                                          {navHint.building}
+                                        </span>
+                                      )}
+                                      {navHint?.zoneLabel && (
+                                        <span className="text-[11px]" style={{ color: fgMuted }}>
+                                          · {navHint.zoneLabel}
                                         </span>
                                       )}
                                     </div>
@@ -1383,6 +1747,7 @@ export default function App() {
                   <input
                     value={groupQuery}
                     onChange={(e) => setGroupQuery(e.target.value)}
+                    maxLength={80}
                     placeholder="Найти группу, например 1ТОР-25…"
                     className="w-full rounded-lg border py-2.5 pl-9 pr-3 text-base outline-none sm:text-sm"
                     style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}
@@ -1514,6 +1879,7 @@ export default function App() {
                       setDirQuery(e.target.value);
                       setSelectedDirEntry(null);
                     }}
+                    maxLength={80}
                     placeholder="Фамилия преподавателя, аудитория 63…"
                     className="w-full rounded-lg border py-2.5 pl-9 pr-3 text-base outline-none sm:text-sm"
                     style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}
@@ -1545,6 +1911,54 @@ export default function App() {
                   ))}
                 </div>
               </div>
+
+              {/* Campus & Room Navigator Overview */}
+              {dirFilter !== 'FREE_ROOMS' && dirFilter !== 'TEACHERS' && !dirQuery.trim() && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    onClick={() => setDirFilter(dirFilter === 'BUILDING_1' ? 'ALL' : 'BUILDING_1')}
+                    className="rounded-lg border p-3 text-left transition-colors"
+                    style={{
+                      backgroundColor: c.surface,
+                      borderColor: dirFilter === 'BUILDING_1' ? c.pine : c.border,
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium" style={{ color: c.pine }}>
+                        Корпус 1
+                      </span>
+                      <Building2 className="h-3.5 w-3.5" style={{ color: c.pine }} />
+                    </div>
+                    <div className="mt-1 text-[11px]" style={{ color: c.textSecondary }}>
+                      Главный корпус · ауд. 50+
+                    </div>
+                    <div className="mt-1 text-xs font-medium" style={{ color: c.text }}>
+                      {campusStats.k1} аудиторий
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => setDirFilter(dirFilter === 'BUILDING_2' ? 'ALL' : 'BUILDING_2')}
+                    className="rounded-lg border p-3 text-left transition-colors"
+                    style={{
+                      backgroundColor: c.surface,
+                      borderColor: dirFilter === 'BUILDING_2' ? c.accent : c.border,
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium" style={{ color: c.accent }}>
+                        Корпус 2
+                      </span>
+                      <Building2 className="h-3.5 w-3.5" style={{ color: c.accent }} />
+                    </div>
+                    <div className="mt-1 text-[11px]" style={{ color: c.textSecondary }}>
+                      Ауд. 1–49 · мастерские · столовая
+                    </div>
+                    <div className="mt-1 text-xs font-medium" style={{ color: c.text }}>
+                      {campusStats.k2} помещений
+                    </div>
+                  </button>
+                </div>
+              )}
 
               {dirFilter === 'FREE_ROOMS' ? (
                 <div className="space-y-3">
@@ -1866,7 +2280,7 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'CODE' && (
+          {isDevPreview && activeTab === 'CODE' && (
             <div className="space-y-4">
               <div className="rounded-lg border p-4" style={{ backgroundColor: c.surface, borderColor: c.border }}>
                 <h1 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>
@@ -1878,7 +2292,16 @@ export default function App() {
                 </p>
 
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {(['Parser.kt', 'Screens.kt', 'MainActivity.kt', 'Theme.kt'] as const).map((name) => (
+                  {(
+                    [
+                      'Parser.kt',
+                      'Screens.kt',
+                      'MainActivity.kt',
+                      'ScheduleWidgetProvider.kt',
+                      'ScheduleCheckJobService.kt',
+                      'Theme.kt',
+                    ] as const
+                  ).map((name) => (
                     <button
                       key={name}
                       onClick={() => setActiveKtFile(name)}
@@ -2028,6 +2451,7 @@ export default function App() {
               <input
                 value={sheetQuery}
                 onChange={(e) => setSheetQuery(e.target.value)}
+                maxLength={80}
                 placeholder={
                   pickerTab === 'TEACHER'
                     ? 'Например, Иванова или Петров…'
@@ -2194,6 +2618,7 @@ export default function App() {
               value={editingNote.text}
               onChange={(e) => setEditingNote({ ...editingNote, text: e.target.value })}
               rows={3}
+              maxLength={500}
               placeholder="Например: контрольная работа, принести макет…"
               className="mt-3.5 w-full rounded-lg border p-3 text-base outline-none sm:text-sm"
               style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}

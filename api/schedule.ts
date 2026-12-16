@@ -45,6 +45,16 @@ const DEFAULT_BELLS: BellPeriod[] = [
   { pairNumber: 5, timeSpan: '16:00–17:35', halves: ['16:00–16:45', '16:50–17:35'], label: '5 пара' },
 ];
 
+const UPSTREAM_URL = 'https://kumgk.ru/raspisanie-zanyatij';
+const ALLOWED_UPSTREAM_HOSTS = new Set(['kumgk.ru', 'www.kumgk.ru']);
+const MAX_UPSTREAM_BYTES = 5 * 1024 * 1024; // 5 MB cap
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 25;
+const CACHE_TTL_MS = 20_000;
+
+const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+let cachedSchedule: { payload: Record<string, unknown>; expiresAt: number } | null = null;
+
 function decodeEntities(input: string): string {
   return input
     .replace(/&nbsp;/gi, ' ')
@@ -54,7 +64,11 @@ function decodeEntities(input: string): string {
     .replace(/&mdash;/gi, '—')
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n);
+      if (!Number.isInteger(code) || code < 32 || code > 0x10ffff) return ' ';
+      return String.fromCodePoint(code);
+    })
     .replace(/\u00A0/g, ' ');
 }
 
@@ -134,6 +148,17 @@ function parseRoomAndBuilding(raw: string): {
     }
   }
 
+  if (!building) {
+    const numMatch = /(\d+)/.exec(room);
+    if (numMatch) {
+      const roomNum = Number(numMatch[1]);
+      if (roomNum >= 50 && roomNum < 200) building = 'Корпус 1';
+      else if (roomNum >= 1 && roomNum < 50) building = 'Корпус 2';
+    } else if (/мастерск|столовая/i.test(room)) {
+      building = 'Корпус 2';
+    }
+  }
+
   const joined = [room, building].filter(Boolean).join(' · ');
   const rawRoom = joined || rawParts.join(' ').trim();
   const cleanedText = working
@@ -161,7 +186,7 @@ function extractTeachers(text: string): { teachers: string[]; cleaned: string } 
 }
 
 function normGroup(s: string): string {
-  return s.replace(/\s+/g, '').toUpperCase();
+  return s.replace(/\s+/g, '').toUpperCase().slice(0, 40);
 }
 
 function parseScheduleHtml(html: string) {
@@ -186,10 +211,10 @@ function parseScheduleHtml(html: string) {
       weekdayText = WEEKDAYS[d.getUTCDay()] ?? '';
       dateText = `${dd} ${monthName} ${year} г.`;
     } else {
-      dateText = dateMatch[0].replace(/^на\s+/i, '').trim();
+      dateText = dateMatch[0].replace(/^на\s+/i, '').trim().slice(0, 60);
     }
     if (!weekdayText && dateMatch[4]) {
-      weekdayText = dateMatch[4].toLowerCase();
+      weekdayText = dateMatch[4].toLowerCase().slice(0, 20);
     }
   }
 
@@ -202,7 +227,7 @@ function parseScheduleHtml(html: string) {
   const rows = tableHtml.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
   const bells: BellPeriod[] = [];
   let columnMetas: ColumnMeta[] = [];
-  const groups: Record<string, LessonSlot[]> = {};
+  const groups: Record<string, LessonSlot[]> = Object.create(null);
   const dashRe = /^[-–—.\s]*$/;
 
   for (const rowHtml of rows) {
@@ -226,7 +251,7 @@ function parseScheduleHtml(html: string) {
           nextMetas.push({ colIndex: i, pairNumber: -1, label: '', isSpacer: true });
         } else {
           const num = nextAutoPair++;
-          nextMetas.push({ colIndex: i, pairNumber: num, label: txt, isSpacer: false });
+          nextMetas.push({ colIndex: i, pairNumber: num, label: txt.slice(0, 40), isSpacer: false });
         }
       }
       columnMetas = nextMetas;
@@ -262,7 +287,9 @@ function parseScheduleHtml(html: string) {
     }
 
     const groupName = normGroup(firstCellText);
-    if (!groupName) continue;
+    if (!groupName || groupName === '__PROTO__' || groupName === 'CONSTRUCTOR' || groupName === 'PROTOTYPE') {
+      continue;
+    }
 
     const activeCols = columnMetas.length > 0
       ? columnMetas.filter((m) => !m.isSpacer)
@@ -316,24 +343,24 @@ function parseScheduleHtml(html: string) {
         if (!withoutTime) continue;
 
         const roomParsed = parseRoomAndBuilding(withoutTime);
-        if (roomParsed.room && !room) room = roomParsed.room;
-        if (roomParsed.building && !building) building = roomParsed.building;
-        if (roomParsed.rawRoom && !rawRoom) rawRoom = roomParsed.rawRoom;
+        if (roomParsed.room && !room) room = roomParsed.room.slice(0, 60);
+        if (roomParsed.building && !building) building = roomParsed.building.slice(0, 40);
+        if (roomParsed.rawRoom && !rawRoom) rawRoom = roomParsed.rawRoom.slice(0, 80);
 
         if (roomParsed.cleanedText) {
           const { teachers: foundTeachers, cleaned } = extractTeachers(roomParsed.cleanedText);
           for (const t of foundTeachers) {
-            if (!teachers.includes(t)) teachers.push(t);
+            if (!teachers.includes(t)) teachers.push(t.slice(0, 80));
           }
           if (cleaned && cleaned !== '.') {
-            textFragments.push(cleaned);
+            textFragments.push(cleaned.slice(0, 200));
           }
         }
       }
 
-      const title = textFragments[0] ?? (teachers.length > 0 ? 'Занятие' : rawJoined);
-      const details = textFragments.slice(1);
-      const combinedRawRoom = rawRoom || [room, building].filter(Boolean).join(' · ');
+      const title = (textFragments[0] ?? (teachers.length > 0 ? 'Занятие' : rawJoined)).slice(0, 200);
+      const details = textFragments.slice(1, 6);
+      const combinedRawRoom = (rawRoom || [room, building].filter(Boolean).join(' · ')).slice(0, 100);
 
       slots.push({
         pairNumber: meta.pairNumber,
@@ -363,32 +390,173 @@ function parseScheduleHtml(html: string) {
   };
 }
 
-interface VercelResponseLike {
-  setHeader: (name: string, value: string) => void;
-  status: (code: number) => {
-    json: (data: unknown) => void;
-  };
-}
+async function fetchSafeUpstreamHtml(): Promise<string> {
+  let currentUrl = UPSTREAM_URL;
+  for (let hop = 0; hop <= 2; hop++) {
+    const parsedUrl = new URL(currentUrl);
+    if (parsedUrl.protocol !== 'https:' || !ALLOWED_UPSTREAM_HOSTS.has(parsedUrl.hostname)) {
+      throw new Error('Blocked upstream redirect target');
+    }
 
-export default async function handler(_req: unknown, res: VercelResponseLike) {
-  res.setHeader('Cache-Control', 'no-store, max-age=0');
-  try {
-    const response = await fetch('https://kumgk.ru/raspisanie-zanyatij', {
+    const response = await fetch(currentUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) KumGKSchedule/2.1',
         Accept: 'text/html,application/xhtml+xml',
       },
+      redirect: 'manual',
       signal: AbortSignal.timeout(15000),
     });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) throw new Error('Invalid redirect');
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+
     if (!response.ok) {
-      res.status(502).json({ error: `kumgk.ru вернул HTTP ${response.status}` });
+      throw new Error(`Upstream status ${response.status}`);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('text/html') && !contentType.includes('application/xhtml')) {
+      throw new Error('Unexpected upstream content-type');
+    }
+
+    const declaredLength = Number(response.headers.get('content-length') || '0');
+    if (declaredLength > MAX_UPSTREAM_BYTES) {
+      throw new Error('Upstream response too large');
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      const text = await response.text();
+      if (Buffer.byteLength(text, 'utf8') > MAX_UPSTREAM_BYTES) {
+        throw new Error('Upstream response too large');
+      }
+      return text;
+    }
+
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_UPSTREAM_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Upstream response exceeded size cap');
+        }
+        chunks.push(value);
+      }
+    }
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8').decode(merged);
+  }
+  throw new Error('Too many redirects');
+}
+
+interface VercelRequestLike {
+  method?: string;
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+interface VercelResponseLike {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => {
+    json: (data: unknown) => void;
+    end: () => void;
+  };
+}
+
+function getHeader(headers: VercelRequestLike['headers'], key: string): string {
+  const val = headers?.[key];
+  if (Array.isArray(val)) return val[0] ?? '';
+  return val ?? '';
+}
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  if (rateLimitMap.size > 500) {
+    for (const [k, v] of rateLimitMap.entries()) {
+      if (v.resetAt <= now) rateLimitMap.delete(k);
+    }
+  }
+  const current = rateLimitMap.get(ip);
+  if (!current || current.resetAt <= now) {
+    rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return false;
+  }
+  current.count += 1;
+  return current.count > RATE_MAX_REQUESTS;
+}
+
+export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  const method = (req.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.setHeader('Allow', 'GET, HEAD');
+    res.status(405).json({ error: 'Метод не поддерживается' });
+    return;
+  }
+
+  // Enforce same-origin when Origin header is present (no wildcard CORS)
+  const origin = getHeader(req.headers, 'origin');
+  const host = getHeader(req.headers, 'x-forwarded-host') || getHeader(req.headers, 'host');
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host;
+      if (!host || originHost !== host) {
+        res.status(403).json({ error: 'Доступ с внешнего домена запрещён' });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'Некорректный заголовок Origin' });
       return;
     }
-    const html = await response.text();
+  }
+
+  const forwardedFor = getHeader(req.headers, 'x-forwarded-for');
+  const clientIp = (forwardedFor.split(',')[0] || getHeader(req.headers, 'x-real-ip') || 'unknown').trim();
+  if (isRateLimited(clientIp)) {
+    res.setHeader('Retry-After', '60');
+    res.status(429).json({ error: 'Слишком много запросов. Повторите через минуту.' });
+    return;
+  }
+
+  const now = Date.now();
+  if (cachedSchedule && cachedSchedule.expiresAt > now) {
+    if (method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    res.status(200).json(cachedSchedule.payload);
+    return;
+  }
+
+  try {
+    const html = await fetchSafeUpstreamHtml();
     const parsed = parseScheduleHtml(html);
-    res.status(200).json({ ...parsed, fetchedAtMs: Date.now() });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Ошибка загрузки kumgk.ru';
-    res.status(502).json({ error: msg });
+    const payload = { ...parsed, fetchedAtMs: now };
+    cachedSchedule = { payload, expiresAt: now + CACHE_TTL_MS };
+    if (method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    res.status(200).json(payload);
+  } catch {
+    if (cachedSchedule) {
+      res.status(200).json(cachedSchedule.payload);
+      return;
+    }
+    res.status(502).json({ error: 'Не удалось загрузить расписание с сайта колледжа' });
   }
 }
