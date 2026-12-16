@@ -1098,7 +1098,7 @@ export default function App() {
 
       {isTimeTestMode && (
         <div
-          className="relative z-30 border-b px-4 py-3"
+          className="fixed bottom-4 right-4 z-[100] w-[min(420px,calc(100vw-2rem))] rounded-xl border p-3 shadow-2xl"
           style={{ backgroundColor: c.surfaceMuted, borderColor: c.accent }}
         >
           <div className="mx-auto flex max-w-xl flex-wrap items-center gap-2">
