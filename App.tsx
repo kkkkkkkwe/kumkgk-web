@@ -186,6 +186,10 @@ export default function App() {
     (window.location.hostname.includes('ais-dev-') ||
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1');
+  // Private visual test mode: open the site with ?testtime=1
+  const isTimeTestMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('testtime') === '1';
   const [isDark, setIsDark] = useState(() => localStorage.getItem('kgk_theme') === 'dark');
   const [schedule, setSchedule] = useState<ScheduleData | null>(() => readCachedSchedule('kgk_cached_schedule'));
   const [isCachedFallback, setIsCachedFallback] = useState(false);
@@ -1090,6 +1094,72 @@ export default function App() {
             ))}
           </div>
         </div>
+        </div>
+      )}
+
+      {isTimeTestMode && (
+        <div
+          className="relative z-30 border-b px-4 py-3"
+          style={{ backgroundColor: c.surfaceMuted, borderColor: c.accent }}
+        >
+          <div className="mx-auto flex max-w-xl flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold" style={{ color: c.accent }}>
+              ТЕСТ ВРЕМЕНИ
+            </span>
+            <span className="text-xs" style={{ color: c.textSecondary }}>
+              Время на сайте: {formatMinutesToTime(effectiveNowMins)}
+            </span>
+            <input
+              aria-label="Тестовое время"
+              type="time"
+              value={formatMinutesToTime(simMinutes ?? realNowMins)}
+              onChange={(event) => {
+                const [hours, minutes] = event.target.value.split(':').map(Number);
+                if (Number.isFinite(hours) && Number.isFinite(minutes)) {
+                  setSimMinutes(hours * 60 + minutes);
+                }
+              }}
+              className="rounded-md border px-2 py-1 text-xs"
+              style={{ backgroundColor: c.surface, color: c.text, borderColor: c.border }}
+            />
+            <button
+              onClick={() => setSimMinutes(null)}
+              className="rounded-md border px-2.5 py-1 text-xs font-medium"
+              style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText, borderColor: c.border }}
+            >
+              Реальное время
+            </button>
+            <button
+              onClick={() => {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('testtime');
+                window.location.href = url.toString();
+              }}
+              className="rounded-md border px-2.5 py-1 text-xs"
+              style={{ backgroundColor: c.surface, color: c.textSecondary, borderColor: c.border }}
+            >
+              Закрыть тест
+            </button>
+          </div>
+          <div className="mx-auto mt-2 flex max-w-xl flex-wrap gap-1.5">
+            {timePresets.map((p) => (
+              <button
+                key={p.label}
+                onClick={() => setSimMinutes(p.mins)}
+                className="rounded-md border px-2 py-1 text-[11px] font-medium"
+                style={{
+                  backgroundColor: simMinutes === p.mins ? c.pine : c.surface,
+                  color: simMinutes === p.mins ? '#FFFFFF' : c.textSecondary,
+                  borderColor: simMinutes === p.mins ? c.pine : c.border,
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <p className="mx-auto mt-2 max-w-xl text-[10px]" style={{ color: c.textSecondary }}>
+            Режим виден только по специальной ссылке. Изменения времени действуют только в этом браузере.
+          </p>
         </div>
       )}
 
