@@ -15,9 +15,9 @@ body {
 
 /* Animated lesson progress — vivid but restrained gradient */
 .lesson-progress-track {
-  position: relative; width: 100%; height: 10px; overflow: hidden;
+  position: relative; width: 100%; height: 6px; overflow: hidden;
   border-radius: 999px; background: rgba(125, 125, 150, 0.2);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 .lesson-progress-fill {
   position: relative; height: 100%; overflow: hidden; border-radius: inherit;
@@ -38,7 +38,7 @@ body {
 }
 @keyframes lesson-gradient-flow { from { background-position: 0% 50%; } to { background-position: 100% 50%; } }
 @keyframes lesson-glare-sweep { 0%, 18% { transform: translateX(-120%); } 68%, 100% { transform: translateX(120%); } }
-@keyframes lesson-progress-glow { 0%, 100% { box-shadow: 0 0 7px rgba(255,85,119,.25); } 50% { box-shadow: 0 0 13px rgba(167,112,255,.48); } }
+@keyframes lesson-progress-glow { 0%, 100% { box-shadow: 0 0 6px rgba(255,85,119,.22); } 50% { box-shadow: 0 0 10px rgba(167,112,255,.38); } }
 @keyframes lesson-urgent-glow { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.22); } }
 @media (prefers-reduced-motion: reduce) { .lesson-progress-fill, .lesson-progress-fill::after { animation: none; } }
 
