@@ -1,6 +1,5 @@
 import webpush from 'web-push';
 import {
-  getPublicBaseUrl,
   getTeacherSession,
   isSameOrigin,
   normalizeGroupName,
@@ -15,6 +14,9 @@ interface ResponseLike {
 }
 interface LessonSlot { pairNumber?: number; isEmpty?: boolean; teachers?: string[]; }
 interface StoredPushSubscription { endpoint: string; expirationTime?: number | null; keys: { p256dh: string; auth: string } }
+
+// Use the stable production URL that is also opened by students and teachers.
+const SCHEDULE_API_URL = 'https://kumkgk-web.vercel.app/api/schedule';
 
 function readBody(body: unknown): Record<string, unknown> {
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { return {}; } }
@@ -52,16 +54,26 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
   }
 
   try {
-    const base = getPublicBaseUrl(req);
-    const scheduleResponse = await fetch(`${base}/api/schedule`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-    if (!scheduleResponse.ok) throw new Error('Не удалось проверить актуальное расписание.');
+    const scheduleResponse = await fetch(SCHEDULE_API_URL, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!scheduleResponse.ok) {
+      const details = (await scheduleResponse.text()).replace(/\s+/g, ' ').slice(0, 180);
+      throw new Error(`Не удалось проверить расписание (HTTP ${scheduleResponse.status}). ${details}`);
+    }
     const schedule = await scheduleResponse.json() as { groups?: Record<string, LessonSlot[]> };
-    const group = Object.keys(schedule.groups || {}).find((name) => normalizeGroupName(name) === normalizeGroupName(groupInput));
+    if (!schedule || !schedule.groups || typeof schedule.groups !== 'object') {
+      throw new Error('Сервис расписания вернул данные в неожиданном формате.');
+    }
+    const group = Object.keys(schedule.groups).find((name) => normalizeGroupName(name) === normalizeGroupName(groupInput));
     if (!group) {
       res.status(403).json({ error: 'Группа не найдена в текущем расписании.' });
       return;
     }
-    const lesson = (schedule.groups?.[group] || []).find((slot) =>
+    const lesson = (schedule.groups[group] || []).find((slot) =>
       slot.pairNumber === pairNumber && !slot.isEmpty && Array.isArray(slot.teachers) &&
       slot.teachers.some((name) => normalizeTeacherName(name) === normalizeTeacherName(session.teacher)),
     );
@@ -98,7 +110,7 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
     let sent = 0;
     let expired = 0;
     let failed = 0;
-    const results = await Promise.all(subscriptions.map(async (row) => {
+    await Promise.all(subscriptions.map(async (row) => {
       try {
         await webpush.sendNotification(row.subscription, payload, { TTL: 60 * 60 * 12 });
         sent += 1;
@@ -112,7 +124,6 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
         }
       }
     }));
-    void results;
     res.status(200).json({ success: true, sent, expired, failed, message: sent > 0 ? `Уведомление отправлено в группу ${group}: доставлено на ${sent} устройств${failed ? `, не удалось отправить на ${failed}.` : '.'}` : `У группы ${group} пока нет активных получателей.` });
   } catch (error) {
     res.status(503).json({ error: error instanceof Error ? error.message : 'Не удалось отправить уведомление.' });
