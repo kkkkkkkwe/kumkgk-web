@@ -1093,6 +1093,49 @@ export default function App() {
         </div>
       )}
 
+      {/* Public time tester for web and installed PWA */}
+      <section
+        className="relative z-20 mx-auto my-3 flex max-w-3xl flex-wrap items-center gap-2 rounded-xl border px-3 py-3"
+        style={{ backgroundColor: c.surface, borderColor: c.border }}
+        aria-label="Тест времени расписания"
+      >
+        <span className="text-xs font-semibold" style={{ color: c.text }}>ТЕСТ ВРЕМЕНИ</span>
+        <input
+          type="time"
+          aria-label="Выбрать тестовое время"
+          value={formatMinutesToTime(simMinutes ?? realNowMins)}
+          onChange={(event) => {
+            const [hours, minutes] = event.target.value.split(':').map(Number);
+            if (Number.isFinite(hours) && Number.isFinite(minutes)) setSimMinutes(hours * 60 + minutes);
+          }}
+          className="min-h-10 rounded-lg border px-3 text-sm"
+          style={{ backgroundColor: c.bg, borderColor: c.border, color: c.text }}
+        />
+        <button
+          type="button"
+          onClick={() => setSimMinutes(null)}
+          className="min-h-10 rounded-lg px-4 text-xs font-semibold"
+          style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
+        >
+          Реальное время
+        </button>
+        {timePresets.slice(0, 4).map((preset) => (
+          <button
+            key={preset.label}
+            type="button"
+            onClick={() => setSimMinutes(preset.mins)}
+            className="min-h-10 rounded-lg border px-3 text-xs font-medium"
+            style={{
+              backgroundColor: simMinutes === preset.mins ? c.pine : c.bg,
+              color: simMinutes === preset.mins ? '#FFFFFF' : c.text,
+              borderColor: c.border,
+            }}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </section>
+
       {/* App Shell */}
       <div className="relative z-10 mx-auto flex min-h-[100dvh] max-w-xl flex-col">
         {/* Top App Bar */}
