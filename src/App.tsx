@@ -919,10 +919,10 @@ export default function App() {
         text: '#EAE9E4',
         textSecondary: '#A8A69E',
         textSoft: '#C6C4BC',
-        accent: '#D58C94',
-        accentActiveBg: '#783F46',
-        accentActiveText: '#F7F6F2',
-        pine: '#7DA896',
+        accent: '#A7C9B5',
+        accentActiveBg: '#26352F',
+        accentActiveText: '#F0F4EF',
+        pine: '#91BDA7',
         border: hasCustomBg ? 'rgba(255, 255, 255, 0.12)' : '#2A2A27',
         borderSubtle: hasCustomBg ? 'rgba(255, 255, 255, 0.08)' : '#282826',
         dashedBorder: '#33332F',
@@ -1629,7 +1629,7 @@ export default function App() {
 
                     {(liveStatus.kind === 'ACTIVE' || liveStatus.kind === 'BREAK') && (
                       <div
-                        className={`kgk-progress-track mt-3${theme === 'blue' ? ' kgk-progress-blue' : ''}`}
+                        className={`kgk-progress-track mt-3 kgk-progress-${theme}`}
                         role="progressbar"
                         aria-label="Прогресс пары или перемены"
                         aria-valuemin={0}
@@ -1949,7 +1949,7 @@ export default function App() {
 
                                   {(isNow || isHalfBreak) && (
                                     <div
-                                      className={`kgk-progress-track kgk-progress-card mt-3${theme === 'blue' ? ' kgk-progress-blue' : ''}`}
+                                      className={`kgk-progress-track kgk-progress-card mt-3 kgk-progress-${theme}`}
                                       role="progressbar"
                                       aria-label="Прогресс текущей пары"
                                       aria-valuemin={0}
