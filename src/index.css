@@ -36,20 +36,6 @@
 [data-photo] { --card: color-mix(in srgb, #ffffff 90%, transparent); }
 :root[data-theme="dark"] [data-photo] { --card: color-mix(in srgb, #131c2d 88%, transparent); }
 
-/* Selectable palettes. Blue matches the college banner and is the default. */
-:root[data-palette="blue"] { --bg: #eaf0f6; --soft: #d9e3ed; --line: #c8d5e2; --green: #0a62b5; --green-soft: #dfebf5; --on-green: #ffffff; --hero: #16294a; --w1: #05438f; --w2: #0a6cc2; --w3: #35c3f3; --g1: #1f7ae0; --g2: #35c3f3; --g3: #a8ecff; --header: color-mix(in srgb, #eaf0f6 90%, transparent); }
-:root[data-theme="dark"][data-palette="blue"] { --bg: #0c131b; --card: #17222f; --soft: #213043; --line: #2c3d51; --green: #4fb4f5; --green-soft: #1e374e; --on-green: #07101a; --hero: #162541; --header: color-mix(in srgb, #0c131b 90%, transparent); }
-:root[data-palette="turquoise"] { --bg: #eaf0f3; --soft: #d9e4e8; --line: #c6d6dc; --green: #00707a; --green-soft: #deecee; --on-green: #ffffff; --hero: #0e3138; --w1: #04606e; --w2: #0b8f98; --w3: #4fe0d6; --g1: #0fa3b1; --g2: #3ee6c4; --g3: #b8fff0; --header: color-mix(in srgb, #eaf0f3 90%, transparent); }
-:root[data-theme="dark"][data-palette="turquoise"] { --bg: #0b141a; --card: #16232e; --soft: #203340; --line: #2a404e; --green: #3fd5d0; --green-soft: #1b3e46; --on-green: #07101a; --hero: #102b34; --header: color-mix(in srgb, #0b141a 90%, transparent); }
-:root[data-palette="emerald"] { --bg: #ebf0f0; --soft: #dbe5e3; --line: #c9d7d6; --green: #197342; --green-soft: #e1ede6; --on-green: #ffffff; --hero: #12291d; --w1: #14603a; --w2: #23894f; --w3: #6ee79a; --g1: #1fa85c; --g2: #7be36a; --g3: #e0ff9a; --header: color-mix(in srgb, #ebf0f0 90%, transparent); }
-:root[data-theme="dark"][data-palette="emerald"] { --bg: #0c1417; --card: #18232a; --soft: #22333a; --line: #2e4046; --green: #5fd089; --green-soft: #213d38; --on-green: #07101a; --hero: #12251f; --header: color-mix(in srgb, #0c1417 90%, transparent); }
-:root[data-palette="violet"] { --bg: #efedf7; --soft: #e1dfef; --line: #d1d0e5; --green: #6236c9; --green-soft: #ebe5f8; --on-green: #ffffff; --hero: #221a48; --w1: #3d248f; --w2: #6a45d6; --w3: #bda6ff; --g1: #6c5cff; --g2: #b36bff; --g3: #ffb3f0; --header: color-mix(in srgb, #efedf7 90%, transparent); }
-:root[data-theme="dark"][data-palette="violet"] { --bg: #10121b; --card: #1c2030; --soft: #292f43; --line: #363b52; --green: #b39cff; --green-soft: #323250; --on-green: #07101a; --hero: #1e1a40; --header: color-mix(in srgb, #10121b 90%, transparent); }
-:root[data-palette="sunset"] { --bg: #f3eeed; --soft: #e9e1de; --line: #dad2d0; --green: #b3470f; --green-soft: #f5e7e0; --on-green: #ffffff; --hero: #3a1d24; --w1: #8f2d4a; --w2: #e0603a; --w3: #ffc163; --g1: #ff4f7b; --g2: #ff8a3d; --g3: #ffd65c; --header: color-mix(in srgb, #f3eeed 90%, transparent); }
-:root[data-theme="dark"][data-palette="sunset"] { --bg: #131215; --card: #202128; --soft: #2f2f37; --line: #3e3b43; --green: #ffa066; --green-soft: #413331; --on-green: #07101a; --hero: #301c24; --header: color-mix(in srgb, #131215 90%, transparent); }
-:root[data-palette="raspberry"] { --bg: #f2ecf1; --soft: #e8dde6; --line: #dacdd9; --green: #ad1d62; --green-soft: #f4e2eb; --on-green: #ffffff; --hero: #38142c; --w1: #7d1650; --w2: #c42a73; --w3: #ff9cc8; --g1: #e0287d; --g2: #ff6fae; --g3: #ffc4e1; --header: color-mix(in srgb, #f2ecf1 90%, transparent); }
-:root[data-theme="dark"][data-palette="raspberry"] { --bg: #131119; --card: #201f2c; --soft: #2f2d3e; --line: #3e384b; --green: #ff85b8; --green-soft: #412e42; --on-green: #07101a; --hero: #2f162a; --header: color-mix(in srgb, #131119 90%, transparent); }
-
 @theme inline {
   --font-sans: "Onest Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: "Unbounded Variable", "Onest Variable", sans-serif;
@@ -106,23 +92,21 @@
 
   .hero { position: relative; overflow: hidden; border-radius: 28px; padding: 20px; background: var(--hero); color: #f4f8ff; }
   /* Three nested bands, after the chevrons on the banner. */
-  .hero-wedge { position: absolute; top: 0; right: 0; width: 190px; height: 150px; background: var(--w1); clip-path: polygon(0 0, 100% 0, 100% 100%); }
-  .hero-wedge::before, .hero-wedge::after { content: ""; position: absolute; inset: 0; clip-path: polygon(14% 0, 100% 0, 100% 86%); background: var(--w2); }
-  .hero-wedge::after { clip-path: polygon(28% 0, 100% 0, 100% 72%); background: var(--w3); }
+  .hero-wedge { position: absolute; top: 0; right: 0; width: 190px; height: 150px; background: #05438f; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+  .hero-wedge::before, .hero-wedge::after { content: ""; position: absolute; inset: 0; clip-path: polygon(14% 0, 100% 0, 100% 86%); background: #0a6cc2; }
+  .hero-wedge::after { clip-path: polygon(28% 0, 100% 0, 100% 72%); background: #35c3f3; }
   .hero-clock { position: relative; color: #0b1a33; font-weight: 700; font-size: 17px; }
   .hero-mute { color: #b3c4e0; }
   .hero-room { flex-shrink: 0; max-width: 42%; padding: 8px 14px; border-radius: 14px; background: #ffffff; color: #14223c; text-align: center; overflow-wrap: anywhere; }
-  /* One continuous bar for the whole day. The gradient slides by exactly one period, so the loop has no seam. */
-  .daybar { display: block; height: 22px; overflow: hidden; border-radius: 999px; background: rgb(255 255 255 / 0.15); }
-  .daybar-fill { position: relative; display: block; height: 100%; overflow: hidden; transition: clip-path 0.8s ease; }
-  .daybar-fill::before {
-    content: ""; position: absolute; top: 0; bottom: 0; left: -280px; right: 0;
-    background: repeating-linear-gradient(90deg, var(--g1) 0, var(--g2) 70px, var(--g3) 140px, var(--g2) 210px, var(--g1) 280px);
-    animation: flow 6s linear infinite; will-change: transform;
+  /* One continuous bar for the whole day; the gradient drifts through the theme blues. */
+  .daybar { display: block; height: 12px; overflow: hidden; border-radius: 999px; background: rgb(255 255 255 / 0.16); }
+  .daybar-fill {
+    display: block; height: 100%;
+    background: linear-gradient(90deg, #0a6cc2, #35c3f3, #b5ecff, #35c3f3, #0a6cc2);
+    background-size: 220px 100%;
+    animation: flow 2.8s linear infinite;
+    transition: clip-path 0.6s ease;
   }
-  .swatch { display: flex; min-height: 68px; flex-direction: column; align-items: center; justify-content: center; gap: 7px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); font-size: 13px; font-weight: 500; }
-  .swatch[aria-pressed="true"] { border: 2px solid var(--green); }
-  .swatch i { display: block; width: 56px; height: 14px; border-radius: 999px; }
 
   .sheet { display: flex; width: 100%; max-width: 30rem; flex-direction: column; border-radius: 26px 26px 0 0; background: var(--bg); animation: rise 0.22s ease-out; }
   @media (min-width: 640px) { .sheet { border-radius: 26px; } }
@@ -131,6 +115,6 @@
   .dock-item[aria-current="page"] { background: var(--green); color: var(--on-green); }
 }
 
-@keyframes flow { to { transform: translateX(280px); } }
+@keyframes flow { to { background-position: 220px 0; } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0.4; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
