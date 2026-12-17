@@ -63,6 +63,26 @@ body {
   background: linear-gradient(90deg, #145d9b 0%, #167eae 38%, #159caa 72%, #176f9d 100%);
   box-shadow: 0 0 13px rgb(53 181 236 / 0.32);
 }
+.kgk-progress-dark .kgk-progress-fill {
+  background: linear-gradient(90deg, #405f50 0%, #789f86 42%, #b0d0b9 56%, #547c66 100%);
+  box-shadow: 0 0 12px rgb(139 190 157 / 0.25);
+}
+.kgk-progress-dark .kgk-progress-fill::before {
+  background: linear-gradient(90deg, transparent, rgb(204 244 215 / 0.16) 25%, rgb(237 255 240 / 0.88) 52%, rgb(163 222 181 / 0.35) 76%, transparent);
+}
+.kgk-progress-light .kgk-progress-fill {
+  background: linear-gradient(90deg, #9c626c 0%, #c58a91 42%, #f0c4c5 56%, #a76d77 100%);
+  box-shadow: 0 0 11px rgb(174 111 123 / 0.22);
+}
+.kgk-progress-light .kgk-progress-fill::before {
+  background: linear-gradient(90deg, transparent, rgb(255 230 230 / 0.18) 25%, rgb(255 250 248 / 0.9) 52%, rgb(245 190 195 / 0.36) 76%, transparent);
+}
+.kgk-progress-dark .kgk-progress-fill.is-break {
+  background: linear-gradient(90deg, #326d62 0%, #58a99a 48%, #a2ded0 58%, #397e73 100%);
+}
+.kgk-progress-light .kgk-progress-fill.is-break {
+  background: linear-gradient(90deg, #548f87 0%, #8bc4b7 48%, #d0eee1 58%, #629d91 100%);
+}
 @keyframes kgk-progress-glint {
   0% { transform: translateX(0); opacity: 0; }
   12% { opacity: .75; }
