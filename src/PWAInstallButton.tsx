@@ -188,7 +188,7 @@ export const OfflineIndicator: React.FC<{ colors: ThemeTokens; hasCachedData: bo
     <div
       className="fixed left-4 right-4 z-40 mx-auto flex max-w-md items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium shadow-lg"
       style={{
-        bottom: 'calc(4.5rem + env(safe-area-inset-bottom))',
+        bottom: 'calc(6rem + env(safe-area-inset-bottom))',
         backgroundColor: c.surface,
         borderColor: c.accent,
         color: c.text,

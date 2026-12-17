@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   Bell,
   BellOff,
   BellRing,
@@ -22,7 +20,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
-  Sparkles,
+  Settings,
   Star,
   Sun,
   Trash2,
@@ -60,6 +58,8 @@ import { useCustomBackground } from './useCustomBackground';
 import { usePWAInstall } from './usePWAInstall';
 import { dispatchScheduleNotification, useScheduleNotifications } from './useScheduleNotifications';
 import { TEACHER_ACCOUNTS } from './teacherAccounts';
+import { SettingRow, Sheet } from './ui';
+import { PALETTES, readPalette } from './palettes';
 
 type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS' | 'CODE';
 type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
@@ -218,6 +218,8 @@ export default function App() {
   const [notesMap, setNotesMap] = useState<Record<string, string>>(() => readNotesMap('kgk_notes'));
   const [activeTab, setActiveTab] = useState<AppTab>('SCHEDULE');
   const [showGroupSheet, setShowGroupSheet] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [palette, setPalette] = useState(readPalette);
   const [pickerTab, setPickerTab] = useState<UserRole>(userRole);
   const [editingNote, setEditingNote] = useState<{ key: string; title: string; text: string } | null>(null);
 
@@ -406,13 +408,16 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem('kgk_theme', isDark ? 'dark' : 'light');
-    const bg = isDark ? '#171716' : '#F7F6F2';
+    localStorage.setItem('kgk_palette', palette);
+    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    document.documentElement.dataset.palette = palette;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
     document.body.style.backgroundColor = bg;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
       themeMeta.setAttribute('content', bg);
     }
-  }, [isDark]);
+  }, [isDark, palette]);
 
   const switchRole = (role: UserRole) => {
     if (role === 'TEACHER') {
@@ -886,43 +891,14 @@ export default function App() {
     return presets.slice(0, 5);
   }, [schedule]);
 
-  // Palette tokens matching Theme.kt
-  const hasCustomBg = Boolean(bgImage);
-  const c = isDark
-    ? {
-        bg: '#171716',
-        surface: hasCustomBg ? 'rgba(31, 31, 29, 0.86)' : '#1F1F1D',
-        surfaceMuted: hasCustomBg ? 'rgba(36, 36, 33, 0.88)' : '#242421',
-        text: '#EAE9E4',
-        textSecondary: '#A8A69E',
-        textSoft: '#C6C4BC',
-        accent: '#D58C94',
-        accentActiveBg: '#783F46',
-        accentActiveText: '#F7F6F2',
-        pine: '#7DA896',
-        border: hasCustomBg ? 'rgba(255, 255, 255, 0.12)' : '#2A2A27',
-        borderSubtle: hasCustomBg ? 'rgba(255, 255, 255, 0.08)' : '#282826',
-        dashedBorder: '#33332F',
-        primaryBtnBg: '#EAE9E4',
-        primaryBtnText: '#171716',
-      }
-    : {
-        bg: '#F7F6F2',
-        surface: hasCustomBg ? 'rgba(255, 255, 255, 0.88)' : '#FFFFFF',
-        surfaceMuted: hasCustomBg ? 'rgba(236, 234, 228, 0.88)' : '#ECEAE4',
-        text: '#252525',
-        textSecondary: hasCustomBg ? '#595956' : '#858585',
-        textSoft: '#4A4A48',
-        accent: '#783F46',
-        accentActiveBg: '#783F46',
-        accentActiveText: '#F7F6F2',
-        pine: '#405C50',
-        border: hasCustomBg ? 'rgba(37, 37, 37, 0.12)' : '#E6E4DD',
-        borderSubtle: hasCustomBg ? 'rgba(37, 37, 37, 0.08)' : '#EFECE6',
-        dashedBorder: '#D6D3CA',
-        primaryBtnBg: '#252525',
-        primaryBtnText: '#F7F6F2',
-      };
+  // CSS variables keep the dev-only panels and the PWA helpers in step with the theme.
+  const c = {
+    bg: 'var(--bg)', surface: 'var(--card)', surfaceMuted: 'var(--soft)', text: 'var(--ink)',
+    textSecondary: 'var(--mute)', textSoft: 'var(--ink)', accent: 'var(--green)',
+    accentActiveBg: 'var(--green)', accentActiveText: 'var(--on-green)', pine: 'var(--green)',
+    border: 'var(--line)', borderSubtle: 'var(--line)', dashedBorder: 'var(--line)',
+    primaryBtnBg: 'var(--ink)', primaryBtnText: 'var(--bg)',
+  };
 
   const openTeacherInDir = (teacher: string) => {
     setDirQuery(teacher);
@@ -976,15 +952,77 @@ export default function App() {
   const lastTime = activeLessons[activeLessons.length - 1]?.timeSpan.split('–')[1] ?? '';
   const clockStr = formatMinutesToTime(effectiveNowMins);
 
+  // ───────── View model for the "now" panel ─────────
+  const lessonSpans = activeLessons
+    .map((slot) => ({ slot, span: parseSpanMinutes(slot.timeSpan) }))
+    .filter((x): x is { slot: (typeof activeLessons)[number]; span: [number, number] } => x.span !== null);
+  const isLiveDay = isToday && lessonSpans.length > 0;
+
+  const current = isLiveDay
+    ? lessonSpans.find((x) => effectiveNowMins >= x.span[0] && effectiveNowMins < x.span[1])
+    : undefined;
+  const upcoming = isLiveDay ? lessonSpans.find((x) => effectiveNowMins < x.span[0]) : undefined;
+  const focus = current ?? upcoming ?? (liveStatus.kind === 'FUTURE_DAY' ? lessonSpans[0] : undefined);
+  const focusIndex = focus ? visibleSlots.indexOf(focus.slot) : -1;
+  const beforeFocus = focusIndex > 0 ? visibleSlots[focusIndex - 1] : null;
+  const focusHint = focus
+    ? getRoomNavHint(
+        focus.slot,
+        beforeFocus,
+        beforeFocus ? (computeBreakBetween(beforeFocus.timeSpan, focus.slot.timeSpan)?.[2] ?? null) : null,
+      )
+    : null;
+
+  let countdown: { mins: number; caption: string } | null = null;
+  if (current) {
+    const inner = getInnerBreak(current.slot.halves);
+    if (inner && effectiveNowMins < inner[0]) {
+      countdown = { mins: inner[0] - effectiveNowMins, caption: 'до перемены внутри пары' };
+    } else if (inner && effectiveNowMins < inner[1]) {
+      countdown = { mins: inner[1] - effectiveNowMins, caption: 'до второй половины' };
+    } else {
+      countdown = { mins: current.span[1] - effectiveNowMins, caption: 'до конца пары' };
+    }
+  } else if (upcoming) {
+    countdown = { mins: upcoming.span[0] - effectiveNowMins, caption: 'до начала пары' };
+  }
+
+  const dayStart = lessonSpans[0]?.span[0] ?? 0;
+  const dayEnd = lessonSpans[lessonSpans.length - 1]?.span[1] ?? 0;
+  const dayPercent =
+    isToday && dayEnd > dayStart
+      ? Math.round(Math.max(0, Math.min(1, (effectiveNowMins - dayStart) / (dayEnd - dayStart))) * 100)
+      : 0;
+  const groupCourse = getCourseNumber(activeGroup ?? '', schedule?.dateIso ?? null);
+  const dateLine = [schedule?.weekdayText, schedule?.dateText].filter(Boolean).join(', ') || 'Расписание';
+
+  const openPicker = () => {
+    setPickerTab(userRole);
+    setShowGroupSheet(true);
+  };
+  const scrollToPair = (pair: number) => {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById(`pair-${pair}`)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+  };
+  const editNote = (slot: (typeof visibleSlots)[number]) => {
+    const key = `${notePrefix}_${slot.pairNumber}`;
+    setEditingNote({
+      key,
+      title: `${formatPairTitle(slot.pairNumber, slot.label)}: ${slot.title}`,
+      text: notesMap[key] ?? '',
+    });
+  };
+
   return (
     <div
-      className="relative min-h-[100dvh] transition-colors duration-200"
-      style={{ backgroundColor: bgImage ? 'transparent' : c.bg, color: c.text }}
+      className="relative min-h-[100dvh] text-ink"
+      data-photo={bgImage ? 'on' : undefined}
+      style={{ backgroundColor: bgImage ? 'transparent' : 'var(--bg)' }}
     >
       {bgImage && (
         <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
           <div
-            className="absolute inset-0 bg-cover bg-center bg-no-repeat transition-[filter] duration-150"
+            className="absolute inset-0 bg-cover bg-center"
             style={{
               backgroundImage: `url(${bgImage})`,
               filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined,
@@ -992,15 +1030,12 @@ export default function App() {
             }}
           />
           <div
-            className="absolute inset-0 transition-colors duration-200"
-            style={{
-              backgroundColor: isDark
-                ? `rgba(23, 23, 22, ${bgDim / 100})`
-                : `rgba(247, 246, 242, ${bgDim / 100})`,
-            }}
+            className="absolute inset-0"
+            style={{ backgroundColor: isDark ? `rgba(10,14,20,${bgDim / 100})` : `rgba(244,246,249,${bgDim / 100})` }}
           />
         </div>
       )}
+
       {/* Top Export & Simulator Ribbon (shown only in AI Studio desktop preview) */}
       {isDevPreview && !isInstalled && !isIOS && (
         <div
@@ -1093,1534 +1128,476 @@ export default function App() {
         </div>
       )}
 
-      {/* Public time tester for web and installed PWA */}
-      <section
-        className="relative z-20 mx-auto my-3 flex max-w-3xl flex-wrap items-center gap-2 rounded-xl border px-3 py-3"
-        style={{ backgroundColor: c.surface, borderColor: c.border }}
-        aria-label="Тест времени расписания"
-      >
-        <span className="text-xs font-semibold" style={{ color: c.text }}>ТЕСТ ВРЕМЕНИ</span>
-        <input
-          type="time"
-          aria-label="Выбрать тестовое время"
-          value={formatMinutesToTime(simMinutes ?? realNowMins)}
-          onChange={(event) => {
-            const [hours, minutes] = event.target.value.split(':').map(Number);
-            if (Number.isFinite(hours) && Number.isFinite(minutes)) setSimMinutes(hours * 60 + minutes);
-          }}
-          className="min-h-10 rounded-lg border px-3 text-sm"
-          style={{ backgroundColor: c.bg, borderColor: c.border, color: c.text }}
-        />
-        <button
-          type="button"
-          onClick={() => setSimMinutes(null)}
-          className="min-h-10 rounded-lg px-4 text-xs font-semibold"
-          style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
-        >
-          Реальное время
-        </button>
-        {timePresets.slice(0, 4).map((preset) => (
-          <button
-            key={preset.label}
-            type="button"
-            onClick={() => setSimMinutes(preset.mins)}
-            className="min-h-10 rounded-lg border px-3 text-xs font-medium"
-            style={{
-              backgroundColor: simMinutes === preset.mins ? c.pine : c.bg,
-              color: simMinutes === preset.mins ? '#FFFFFF' : c.text,
-              borderColor: c.border,
-            }}
-          >
-            {preset.label}
-          </button>
-        ))}
-      </section>
 
-      {/* App Shell */}
       <div className="relative z-10 mx-auto flex min-h-[100dvh] max-w-xl flex-col">
-        {/* Top App Bar */}
         <header
-          className="sticky top-0 z-20 border-b px-5 pb-3 backdrop-blur-md"
-          style={{
-            backgroundColor: bgImage
-              ? isDark
-                ? 'rgba(23, 23, 22, 0.76)'
-                : 'rgba(247, 246, 242, 0.78)'
-              : c.bg,
-            borderColor: c.border,
-            paddingTop: 'calc(0.75rem + env(safe-area-inset-top))',
-          }}
+          className="sticky top-0 z-30 px-4 pb-2.5"
+          style={{ backgroundColor: 'var(--header)', paddingTop: 'calc(0.65rem + env(safe-area-inset-top))', backdropFilter: 'blur(14px)' }}
         >
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() => setActiveTab('SCHEDULE')}
-              className="flex items-center gap-2.5 rounded-md py-0.5 text-left"
-            >
-              <img src="/gerb.png" alt="Герб ГАПОУ КГК" className="h-7 w-auto object-contain" />
-              <span
-                className="text-lg font-medium tracking-tight"
-                style={{ fontFamily: 'var(--font-display)', color: c.text }}
-              >
-                КГК
+          <div className="flex items-center gap-3">
+            <img src="/gerb.png" alt="Герб ГАПОУ КГК" className="h-11 w-auto shrink-0" />
+            <button onClick={openPicker} className="min-w-0 flex-1 text-left" aria-label="Сменить группу или преподавателя">
+              <span className="flex items-center gap-1.5">
+                <span className={`truncate font-display font-semibold ${isTeacherMode ? 'text-base' : 'text-xl'}`}>
+                  {currentEntity ?? 'Выберите группу'}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 text-mute" />
+              </span>
+              <span className="block truncate text-[13px] text-mute">
+                {isTeacherMode ? 'Преподаватель' : groupCourse ? `${groupCourse} курс` : 'Группа'}, {dateLine}
               </span>
             </button>
-
-            <button
-              onClick={() => {
-                setPickerTab(userRole);
-                setShowGroupSheet(true);
-              }}
-              className="inline-flex max-w-[210px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-medium"
-              style={{
-                backgroundColor: isTeacherMode ? c.accentActiveBg : c.primaryBtnBg,
-                color: isTeacherMode ? c.accentActiveText : c.primaryBtnText,
-              }}
-            >
-              <span className="truncate">
-                {isTeacherMode ? (activeTeacher ?? 'Выбрать ФИО') : (activeGroup ?? 'Выбрать группу')}
-              </span>
-              <ChevronDown className="h-4 w-4 shrink-0 opacity-80" />
+            <button onClick={() => loadSchedule(false)} className="icon-btn" aria-label="Обновить расписание">
+              <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button onClick={() => setShowSettings(true)} className="icon-btn" aria-label="Настройки">
+              <Settings className="h-5 w-5" />
             </button>
           </div>
         </header>
 
-        {/* Main Content */}
-        <main
-          className="flex-1 px-5 pt-4"
-          style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom))' }}
-        >
-          {activeTab === 'SCHEDULE' && (
-            <div className="space-y-4">
-              {loading && !schedule && (
-                <div
-                  className="rounded-lg border p-6 text-center"
-                  style={{ backgroundColor: c.surface, borderColor: c.border }}
-                >
-                  <p className="text-base font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                    Загружаем расписание с kumgk.ru…
-                  </p>
-                  <p className="mt-1 text-sm" style={{ color: c.textSecondary }}>
-                    Парсим актуальную таблицу с учётом «Классного часа» и перемен.
-                  </p>
+        <main className="flex-1 px-4 pt-2" style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom))' }}>
+          {loading && !schedule && (
+            <div className="space-y-3" role="status" aria-label="Загружаем расписание">
+              <div className="h-56 animate-pulse rounded-[28px] bg-card" />
+              <div className="h-24 animate-pulse rounded-2xl bg-card" />
+              <div className="h-24 animate-pulse rounded-2xl bg-card" />
+            </div>
+          )}
+
+          {error && !schedule && (
+            <div className="card p-6 text-center">
+              <p className="font-semibold">Не удалось загрузить расписание</p>
+              <p className="mt-1 text-sm text-mute">{error}</p>
+              <button onClick={() => loadSchedule(false)} className="btn-primary mt-4">Повторить загрузку</button>
+            </div>
+          )}
+
+          {activeTab === 'SCHEDULE' && schedule && (
+            <div className="space-y-3">
+              {isSimulated && (
+                <button onClick={() => setSimMinutes(null)} className="w-full rounded-2xl bg-alert-soft px-4 py-2.5 text-left text-sm font-medium text-alert">
+                  Тестовое время {clockStr}. Нажмите, чтобы вернуть настоящее
+                </button>
+              )}
+              {isCachedFallback && (
+                <p className="rounded-2xl bg-alert-soft px-4 py-2.5 text-sm text-alert">Показана сохранённая копия расписания</p>
+              )}
+              {[
+                { text: newDayNotice, close: () => setNewDayNotice('') },
+                { text: noticeHint, close: clearNoticeHint },
+              ].map(
+                (n, i) =>
+                  n.text && (
+                    <div key={i} className="card flex items-center gap-3 py-2 pl-4 pr-2 text-sm">
+                      <span className="flex-1">{n.text}</span>
+                      <button onClick={n.close} className="icon-btn" aria-label="Закрыть"><X className="h-4 w-4" /></button>
+                    </div>
+                  ),
+              )}
+              {scheduleDiff.totalChanges > 0 && (
+                <div className="card border-alert p-4" style={{ borderWidth: 1.5 }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-alert">Изменения в расписании: {scheduleDiff.totalChanges}</span>
+                    <button onClick={dismissDiffBanner} className="chip">Понятно</button>
+                  </div>
+                  <ul className="mt-2 space-y-1 text-sm">
+                    {scheduleDiff.items.map((item) => (
+                      <li key={item.pairNumber}><strong>{item.pairTitle}:</strong> {item.summary}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
-              {error && !schedule && (
-                <div
-                  className="rounded-lg border p-6 text-center"
-                  style={{ backgroundColor: c.surface, borderColor: c.border }}
-                >
-                  <p className="text-base font-medium">Не удалось загрузить расписание</p>
-                  <p className="mt-1 text-sm" style={{ color: c.textSecondary }}>
-                    {error}
-                  </p>
-                  <button
-                    onClick={() => loadSchedule(false)}
-                    className="mt-4 rounded-lg px-4 py-2 text-xs font-medium"
-                    style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
-                  >
-                    Повторить загрузку
-                  </button>
+              {activeFavorites.length > 1 && (
+                <div className="scroll-x -mx-4 flex gap-2 px-4">
+                  {activeFavorites.map((fav) => (
+                    <button
+                      key={fav}
+                      onClick={() => (isTeacherMode ? selectTeacherProfile(fav) : selectGroup(fav))}
+                      className="chip" aria-pressed={fav === currentEntity}
+                    >
+                      {fav}
+                    </button>
+                  ))}
                 </div>
               )}
 
-              {schedule && (
-                <>
-                  {/* Masthead */}
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      {/* Role Switcher */}
-                      <div
-                        className="inline-flex overflow-hidden rounded-lg border"
-                        style={{ backgroundColor: c.surface, borderColor: c.border }}
-                      >
-                        <button
-                          onClick={() => switchRole('STUDENT')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors"
-                          style={{
-                            backgroundColor: !isTeacherMode ? c.primaryBtnBg : 'transparent',
-                            color: !isTeacherMode ? c.primaryBtnText : c.textSecondary,
-                          }}
-                        >
-                          <GraduationCap className="h-3.5 w-3.5" />
-                          <span>Студент</span>
-                        </button>
-                        <button
-                          onClick={() => switchRole('TEACHER')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors"
-                          style={{
-                            backgroundColor: isTeacherMode ? c.accentActiveBg : 'transparent',
-                            color: isTeacherMode ? c.accentActiveText : c.textSecondary,
-                          }}
-                        >
-                          <User className="h-3.5 w-3.5" />
-                          <span>{teacherSession ? 'Кабинет' : 'Я учитель'}</span>
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <PWAInstallButton colors={c} />
-                        {activeLessons.length > 0 && (
-                          <button
-                            onClick={copyScheduleDay}
-                            className="flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium"
-                            style={{ backgroundColor: c.surface, borderColor: c.border, color: c.textSecondary }}
-                            title="Скопировать расписание"
-                          >
-                            {copiedKey === 'day_schedule' ? (
-                              <>
-                                <Check className="h-3.5 w-3.5" style={{ color: c.pine }} />
-                                <span style={{ color: c.pine }}>Скопировано</span>
-                              </>
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        )}
-                        {currentEntity && (
-                          <button
-                            onClick={() =>
-                              isTeacherMode
-                                ? toggleFavoriteTeacher(currentEntity)
-                                : toggleFavorite(currentEntity)
-                            }
-                            className="flex h-9 w-9 items-center justify-center rounded-lg border"
-                            style={{
-                              backgroundColor: isCurrentFav ? c.accentActiveBg : c.surface,
-                              borderColor: isCurrentFav ? c.accentActiveBg : c.border,
-                            }}
-                            title="Избранное"
-                          >
-                            <Star
-                              className="h-4 w-4"
-                              style={{ color: isCurrentFav ? c.accentActiveText : c.textSecondary }}
-                              fill={isCurrentFav ? c.accentActiveText : 'none'}
-                            />
-                          </button>
-                        )}
-                        <button
-                          onClick={toggleNotifications}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border"
-                          style={{
-                            backgroundColor: notifyEnabled ? c.accentActiveBg : c.surface,
-                            borderColor: notifyEnabled ? c.accentActiveBg : c.border,
-                          }}
-                          title={
-                            notifyEnabled
-                              ? 'Уведомления об обновлениях включены'
-                              : notifySupported === 'denied'
-                                ? 'Уведомления заблокированы в браузере'
-                                : 'Включить уведомления об обновлениях'
-                          }
-                        >
-                          {notifyEnabled ? (
-                            <BellRing className="h-4 w-4" style={{ color: c.accentActiveText }} />
-                          ) : notifySupported === 'denied' ? (
-                            <BellOff className="h-4 w-4" style={{ color: c.textSecondary }} />
-                          ) : (
-                            <Bell className="h-4 w-4" style={{ color: c.textSecondary }} />
-                          )}
-                        </button>
-                        <button
-                          onClick={() => loadSchedule(false)}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border"
-                          style={{ backgroundColor: c.surface, borderColor: c.border }}
-                          title="Обновить"
-                        >
-                          <RefreshCw
-                            className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
-                            style={{ color: c.text }}
-                          />
-                        </button>
-                        <button
-                          onClick={() => setShowBgSheet(true)}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border"
-                          style={{
-                            backgroundColor: bgImage ? c.accentActiveBg : c.surface,
-                            borderColor: bgImage ? c.accentActiveBg : c.border,
-                          }}
-                          title="Фон приложения"
-                        >
-                          <ImagePlus
-                            className="h-4 w-4"
-                            style={{ color: bgImage ? c.accentActiveText : c.text }}
-                          />
-                        </button>
-                        <button
-                          onClick={() => setIsDark(!isDark)}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border"
-                          style={{ backgroundColor: c.surface, borderColor: c.border }}
-                          title="Тема"
-                        >
-                          {isDark ? (
-                            <Sun className="h-4 w-4" style={{ color: c.text }} />
-                          ) : (
-                            <Moon className="h-4 w-4" style={{ color: c.text }} />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {noticeHint && (
-                      <div
-                        className="mt-2.5 flex items-start justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
-                        style={{ backgroundColor: c.surface, borderColor: c.border, color: c.textSoft }}
-                      >
-                        <span>{noticeHint}</span>
-                        <button onClick={clearNoticeHint} className="shrink-0 opacity-70 hover:opacity-100">
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
-
-                    {newDayNotice && (
-                      <div
-                        className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
-                        style={{ backgroundColor: c.surface, borderColor: c.pine, color: c.pine }}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                          <span>{newDayNotice}</span>
-                        </div>
-                        <button onClick={() => setNewDayNotice('')} className="shrink-0 opacity-80 hover:opacity-100">
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
-
-                    {scheduleDiff.totalChanges > 0 && (
-                      <div
-                        className="mt-2.5 rounded-lg border p-3"
-                        style={{ backgroundColor: c.surface, borderColor: c.accent }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium" style={{ color: c.accent }}>
-                            Что поменялось · {scheduleDiff.totalChanges}
-                          </span>
-                          <button
-                            onClick={dismissDiffBanner}
-                            className="rounded border px-2 py-0.5 text-[11px] font-medium"
-                            style={{ borderColor: c.border, color: c.textSecondary }}
-                          >
-                            Понятно
-                          </button>
-                        </div>
-                        <ul className="mt-1.5 space-y-1 text-xs" style={{ color: c.textSoft }}>
-                          {scheduleDiff.items.map((item) => (
-                            <li key={item.pairNumber}>
-                              <strong style={{ color: c.text }}>{item.pairTitle}:</strong> {item.summary}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    <div className="mt-3">
-                      <p className="text-xs" style={{ color: c.textSecondary }}>
-                        {schedule.dateText || 'Текущая дата'}
-                        {schedule.weekdayText ? ` · ${schedule.weekdayText}` : ''}
-                      </p>
-                      {isCachedFallback && (
-                        <p className="mt-0.5 text-[11px]" style={{ color: c.accent }}>
-                          Показана сохранённая копия расписания
-                        </p>
-                      )}
-                      {isTeacherMode && !selectedTeacher && activeTeacher && (
-                        <button
-                          onClick={() => {
-                            setPickerTab('TEACHER');
-                            setShowGroupSheet(true);
-                          }}
-                          className="mt-1 text-xs font-medium underline"
-                          style={{ color: c.accent }}
-                        >
-                          Режим преподавателя · выбрать свою фамилию →
-                        </button>
-                      )}
-                      <button
-                        onClick={() => {
-                          setPickerTab(userRole);
-                          setShowGroupSheet(true);
-                        }}
-                        className="mt-1 block w-full truncate text-left font-medium tracking-tight"
-                        style={{
-                          fontFamily: 'var(--font-display)',
-                          fontSize: isTeacherMode ? '26px' : '34px',
-                          lineHeight: 1.15,
-                        }}
-                      >
-                        {currentEntity ?? (isTeacherMode ? 'Преподаватель' : 'Группа')}
-                      </button>
-
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs" style={{ color: c.textSecondary }}>
-                        {isTeacherMode ? (
-                          <>
-                            <span className="font-medium" style={{ color: c.accent }}>
-                              Преподаватель
-                            </span>
-                            {activeLessons.length > 0 && (
-                              <>
-                                <span>·</span>
-                                <span>
-                                  {activeLessons.length}{' '}
-                                  {activeLessons.length === 1
-                                    ? 'пара'
-                                    : activeLessons.length <= 4
-                                      ? 'пары'
-                                      : 'пар'}
-                                </span>
-                              </>
-                            )}
-                            {teacherGroupCount > 0 && (
-                              <>
-                                <span>·</span>
-                                <span>{teacherGroupCount} групп</span>
-                              </>
-                            )}
-                            {teacherBuildings.length > 0 && (
-                              <>
-                                <span>·</span>
-                                <span style={{ color: c.pine }}>{teacherBuildings.join(', ')}</span>
-                              </>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            {getCourseNumber(activeGroup ?? '', schedule.dateIso) && (
-                              <span>{getCourseNumber(activeGroup ?? '', schedule.dateIso)} курс</span>
-                            )}
-                            {activeLessons.length > 0 && (
-                              <>
-                                <span>·</span>
-                                <span>
-                                  {activeLessons.length}{' '}
-                                  {activeLessons.length === 1
-                                    ? 'занятие'
-                                    : activeLessons.length <= 4
-                                      ? 'занятия'
-                                      : 'занятий'}
-                                </span>
-                              </>
-                            )}
-                          </>
-                        )}
-                        {firstTime && lastTime && (
-                          <>
-                            <span>·</span>
-                            <span>
-                              {firstTime}–{lastTime}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {!isTeacherMode && activeGroup && (
-                      <div className="mt-3 rounded-lg border p-3" style={{ backgroundColor: c.surface, borderColor: c.border }}>
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium">Сообщения от преподавателей</div>
-                            <p className="mt-0.5 text-[11px]" style={{ color: c.textSecondary }}>
-                              Получайте сообщения, адресованные группе {activeGroup}.
-                            </p>
-                          </div>
-                          <button
-                            onClick={subscribeToGroupPush}
-                            disabled={pushBusy}
-                            className="shrink-0 rounded-lg px-3 py-2 text-xs font-medium disabled:opacity-60"
-                            style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
-                          >
-                            {pushBusy ? 'Подключаем…' : pushSavedGroup === activeGroup ? 'Обновить подписку' : 'Включить'}
-                          </button>
-                        </div>
-                        {pushFeedback && <p className="mt-2 text-[11px]" style={{ color: c.pine }}>{pushFeedback}</p>}
-                      </div>
-                    )}
-
-                    {isTeacherMode && teacherSession && (
-                      <div className="mt-3 rounded-lg border p-3" style={{ backgroundColor: c.surface, borderColor: c.border }}>
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-medium">Сообщить группе</div>
-                            <p className="mt-0.5 text-[11px]" style={{ color: c.textSecondary }}>
-                              Вы вошли как {teacherSession.teacher}. Отправка доступна только вашим парам в расписании.
-                            </p>
-                          </div>
-                          <button onClick={handleTeacherLogout} className="shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium" style={{ borderColor: c.border, color: c.textSecondary }}>
-                            Выйти
-                          </button>
-                        </div>
-                        <div className="mt-3 space-y-2">
-                          {activeLessons.flatMap((lesson) => (lesson.groups ?? []).map((group) => ({ group, pairNumber: lesson.pairNumber, title: lesson.title, timeSpan: lesson.timeSpan }))).map((item) => (
-                            <div key={`${item.pairNumber}-${item.group}`} className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-2" style={{ borderColor: c.border }}>
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium">{item.group} · {formatPairTitle(item.pairNumber)}</div>
-                                <div className="truncate text-[11px]" style={{ color: c.textSecondary }}>{item.timeSpan} · {item.title}</div>
-                              </div>
-                              <button onClick={() => openNoticeComposer(item.group, item.pairNumber)} className="shrink-0 rounded-md px-2.5 py-1.5 text-[11px] font-medium" style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}>
-                                Написать
-                              </button>
-                            </div>
-                          ))}
-                          {activeLessons.every((lesson) => !lesson.groups?.length) && <p className="text-xs" style={{ color: c.textSecondary }}>В расписании на сегодня нет групп для отправки сообщений.</p>}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Live Clock & Status */}
-                    <div className="mt-4 flex items-end justify-between gap-4">
-                      <div>
-                        <div
-                          className="text-[28px] leading-none font-normal tracking-tight"
-                          style={{ fontFamily: 'var(--font-display)' }}
-                        >
-                          {clockStr}
-                        </div>
-                        {isSimulated && (
-                          <div className="mt-1 text-[11px] font-medium" style={{ color: c.pine }}>
-                            Симуляция времени
-                          </div>
-                        )}
-                      </div>
-                      <div className="text-right">
-                        <div
-                          className="text-xs font-medium"
-                          style={{
-                            color:
-                              liveStatus.kind === 'ACTIVE'
-                                ? c.accent
-                                : liveStatus.kind === 'BREAK' || liveStatus.kind === 'FUTURE_DAY'
-                                  ? c.pine
-                                  : c.text,
-                          }}
-                        >
-                          {liveStatus.label}
-                        </div>
-                        <div className="mt-0.5 text-xs" style={{ color: c.textSecondary }}>
-                          {liveStatus.sublabel}
-                        </div>
-                      </div>
-                    </div>
-
-                    {(liveStatus.kind === 'ACTIVE' || liveStatus.kind === 'BREAK') && (
-                      <div className="mt-3 h-0.5 w-full overflow-hidden" style={{ backgroundColor: c.border }}>
-                        <div
-                          className="h-full transition-all duration-300"
-                          style={{
-                            width: `${liveStatus.progressPercent}%`,
-                            backgroundColor: liveStatus.kind === 'ACTIVE' ? c.accent : c.pine,
-                          }}
-                        />
-                      </div>
-                    )}
-
-                    {/* Favorites strip */}
-                    {activeFavorites.length > 0 && (
-                      <div className="mt-3.5 flex items-center justify-between gap-2">
-                        <div className="flex flex-1 items-center gap-1.5 overflow-x-auto pb-1">
-                          <span className="shrink-0 text-xs" style={{ color: c.textSecondary }}>
-                            Избранные:
-                          </span>
-                          {activeFavorites.map((fav) => {
-                            const active = fav === currentEntity;
-                            return (
-                              <button
-                                key={fav}
-                                onClick={() =>
-                                  isTeacherMode ? selectTeacherProfile(fav) : selectGroup(fav)
-                                }
-                                className="shrink-0 rounded-lg border px-2.5 py-1 text-xs font-medium"
-                                style={{
-                                  backgroundColor: active ? c.primaryBtnBg : c.surface,
-                                  color: active ? c.primaryBtnText : c.text,
-                                  borderColor: active ? c.primaryBtnBg : c.border,
-                                }}
-                              >
-                                {fav}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <button
-                          onClick={() => {
-                            setPickerTab(userRole);
-                            setShowGroupSheet(true);
-                          }}
-                          className="shrink-0 text-xs font-medium"
-                          style={{ color: c.accent }}
-                        >
-                          Все {isTeacherMode ? allTeachers.length : allGroups.length} →
-                        </button>
-                      </div>
-                    )}
-
-                    <hr className="mt-3.5" style={{ borderColor: c.border }} />
+              {/* NOW panel: the crest's diagonal split, green over coal */}
+              <section className="hero" aria-label="Сейчас">
+                <div className="hero-wedge" aria-hidden="true" />
+                <div className="relative">
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="font-semibold">{focus ? liveStatus.label : liveStatus.kind === 'FINISHED' ? 'Пары закончились' : liveStatus.label}</span>
+                    <span className="hero-clock tabular-nums">{clockStr}</span>
                   </div>
 
-                  {/* Day Index Strip */}
-                  {rawSlots && rawSlots.length > 0 && (
-                    <div>
-                      <div className="flex gap-2.5 overflow-x-auto pb-1">
-                        {rawSlots.map((s) => {
-                          const isNow =
-                            isToday && liveStatus.kind === 'ACTIVE' && liveStatus.activePairNumber === s.pairNumber;
-                          const isBreakNow =
-                            isToday &&
-                            liveStatus.kind === 'BREAK' &&
-                            liveStatus.isHalfBreak &&
-                            liveStatus.activePairNumber === s.pairNumber;
-                          const ruleColor = isNow
-                            ? c.accent
-                            : isBreakNow
-                              ? c.pine
-                              : s.isEmpty
-                                ? c.border
-                                : c.text;
-                          return (
-                            <div
-                              key={s.pairNumber}
-                              className="w-[106px] shrink-0"
-                              style={{ opacity: s.isEmpty ? 0.5 : 1 }}
-                            >
-                              <div className="h-0.5 w-full" style={{ backgroundColor: ruleColor }} />
-                              <div className="mt-2 flex items-center justify-between text-xs">
-                                <span
-                                  className="font-medium"
-                                  style={{
-                                    color: isNow ? c.accent : isBreakNow ? c.pine : c.textSecondary,
-                                  }}
-                                >
-                                  {formatPairCode(s.pairNumber, s.label)}
-                                </span>
-                                <span style={{ color: c.textSecondary }}>
-                                  {s.isEmpty ? 'окно' : s.timeSpan.split('–')[0]}
-                                </span>
-                              </div>
-                              <div className="mt-1 truncate text-sm font-medium">
-                                {s.isEmpty ? 'Свободно' : s.title}
-                              </div>
-                            </div>
-                          );
-                        })}
+                  {countdown ? (
+                    <div className="mt-3">
+                      <div className="font-display text-[52px] font-semibold leading-none tracking-tight tabular-nums">
+                        {formatMinutesRemaining(countdown.mins)}
                       </div>
-                      <hr className="mt-3.5" style={{ borderColor: c.border }} />
+                      <div className="mt-1.5 text-sm hero-mute">{countdown.caption}</div>
                     </div>
-                  )}
-
-                  {/* Slots + Breaks */}
-                  {visibleSlots.length === 0 ? (
-                    <div
-                      className="rounded-lg border p-6 text-center"
-                      style={{ backgroundColor: c.surface, borderColor: c.border }}
-                    >
-                      <p className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                        Занятий нет
-                      </p>
-                      <p className="mt-1 text-sm" style={{ color: c.textSecondary }}>
-                        {isTeacherMode
-                          ? `У преподавателя ${activeTeacher ?? ''} на ${schedule.dateText || 'выбранный день'} пары не назначены.`
-                          : `У группы ${activeGroup} на ${schedule.dateText || 'выбранный день'} пары не назначены.`}
-                      </p>
+                  ) : liveStatus.kind === 'FUTURE_DAY' && firstTime ? (
+                    <div className="mt-3">
+                      <div className="font-display text-[52px] font-semibold leading-none tabular-nums">{firstTime}</div>
+                      <div className="mt-1.5 text-sm hero-mute">начало первой пары</div>
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
-                      {visibleSlots.map((slot, idx) => {
-                        const prevSlot = idx > 0 ? visibleSlots[idx - 1] : null;
-                        const gap = prevSlot ? computeBreakBetween(prevSlot.timeSpan, slot.timeSpan) : null;
-                        const isBreakNow = gap ? isToday && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1] : false;
-                        const breakPct =
-                          gap && isBreakNow
-                            ? Math.max(0, Math.min(100, Math.round(((effectiveNowMins - gap[0]) * 100) / Math.max(1, gap[2]))))
-                            : 0;
-                        const campusTransition = computeCampusTransition(prevSlot, slot, gap?.[2] ?? null);
+                    <p className="mt-3 pr-24 text-base hero-mute">{activeLessons.length ? liveStatus.sublabel : 'В этот день занятий нет'}</p>
+                  )}
 
-                        const span = parseSpanMinutes(slot.timeSpan);
-                        const isNow =
-                          isToday && liveStatus.kind === 'ACTIVE' && liveStatus.activePairNumber === slot.pairNumber;
-                        const isHalfBreak =
-                          isToday &&
-                          liveStatus.kind === 'BREAK' &&
-                          liveStatus.isHalfBreak &&
-                          liveStatus.activePairNumber === slot.pairNumber;
-                        const isPast = isToday && span !== null && effectiveNowMins >= span[1];
-                        const isNext =
-                          isToday &&
-                          !isHalfBreak &&
-                          (liveStatus.kind === 'BREAK' || liveStatus.kind === 'UPCOMING') &&
-                          liveStatus.nextPairNumber === slot.pairNumber;
+                  {focus && (
+                    <button onClick={() => scrollToPair(focus.slot.pairNumber)} className="mt-5 flex w-full items-end justify-between gap-3 text-left">
+                      <span className="min-w-0">
+                        <span className="block text-[13px] hero-mute">
+                          {current ? 'Сейчас' : 'Дальше'}: {formatPairTitle(focus.slot.pairNumber, focus.slot.label)}
+                        </span>
+                        <span className="mt-0.5 block text-lg font-semibold leading-snug">{focus.slot.title}</span>
+                        {!current && focusHint?.transitionNote && <span className="mt-1 block text-[13px] text-[#FFD27A]">{focusHint.transitionNote}</span>}
+                      </span>
+                      {focus.slot.rawRoom && (
+                        <span className="hero-room">
+                          <span className="block text-xl font-bold leading-tight">{focus.slot.room || focus.slot.rawRoom}</span>
+                          {focusHint?.building && <span className="block text-xs">{focusHint.building}</span>}
+                        </span>
+                      )}
+                    </button>
+                  )}
 
-                        const innerBreak = getInnerBreak(slot.halves);
-                        const fg = isNow ? c.accentActiveText : c.text;
-                        const fgMuted = isNow ? 'rgba(247,246,242,0.78)' : c.textSecondary;
-                        const slotNoteKey = `${notePrefix}_${slot.pairNumber}`;
-                        const slotNote = notesMap[slotNoteKey] ?? '';
-                        const slotDiff = scheduleDiff.byPair[slot.pairNumber];
-                        const navHint = getRoomNavHint(slot, prevSlot, gap?.[2] ?? null);
-
-                        return (
-                          <React.Fragment key={slot.pairNumber}>
-                            {gap && (
-                              isBreakNow ? (
-                                <div
-                                  className="overflow-hidden rounded-lg border"
-                                  style={{ backgroundColor: c.surface, borderColor: c.pine }}
-                                >
-                                  <div className="flex items-center justify-between px-3.5 py-2.5">
-                                    <div className="flex items-center gap-2">
-                                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.pine }} />
-                                      <div>
-                                        <div className="text-xs font-medium" style={{ color: c.pine }}>
-                                          {gap[2] >= 25
-                                            ? `Сейчас большая перемена · ${gap[2]} мин`
-                                            : `Сейчас перемена · ${gap[2]} мин`}
-                                        </div>
-                                        <div className="text-xs" style={{ color: c.textSecondary }}>
-                                          осталось {formatMinutesRemaining(gap[1] - effectiveNowMins)}
-                                        </div>
-                                        {campusTransition && (
-                                          <div className="text-[11px] font-medium" style={{ color: c.accent }}>
-                                            {campusTransition}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <span className="text-xs font-medium" style={{ color: c.pine }}>
-                                      {formatMinutesToTime(gap[0])}–{formatMinutesToTime(gap[1])}
-                                    </span>
-                                  </div>
-                                  <div className="h-0.5 w-full" style={{ backgroundColor: c.border }}>
-                                    <div
-                                      className="h-full transition-all duration-300"
-                                      style={{ width: `${breakPct}%`, backgroundColor: c.pine }}
-                                    />
-                                  </div>
-                                </div>
-                              ) : gap[2] >= 25 || campusTransition ? (
-                                <div
-                                  className="flex items-center justify-between rounded-lg border border-dashed px-3.5 py-2.5"
-                                  style={{ borderColor: c.dashedBorder }}
-                                >
-                                  <div>
-                                    <span className="text-xs font-medium" style={{ color: c.pine }}>
-                                      {gap[2] >= 25
-                                        ? `Большая перемена · ${gap[2]} мин`
-                                        : `Перемена · ${gap[2]} мин`}
-                                    </span>
-                                    {campusTransition && (
-                                      <div className="text-[11px] font-medium" style={{ color: c.accent }}>
-                                        {campusTransition}
-                                      </div>
-                                    )}
-                                  </div>
-                                  <span className="text-xs" style={{ color: c.textSecondary }}>
-                                    {formatMinutesToTime(gap[0])}–{formatMinutesToTime(gap[1])}
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-2.5 px-1 py-0.5">
-                                  <div className="h-px flex-1" style={{ backgroundColor: c.borderSubtle }} />
-                                  <span className="text-[11px] font-medium" style={{ color: c.textSecondary }}>
-                                    Перемена {gap[2]} мин · {formatMinutesToTime(gap[0])}–{formatMinutesToTime(gap[1])}
-                                  </span>
-                                  <div className="h-px flex-1" style={{ backgroundColor: c.borderSubtle }} />
-                                </div>
-                              )
-                            )}
-
-                            {slot.isEmpty ? (
-                              <div
-                                className="rounded-lg border border-dashed p-4"
-                                style={{ borderColor: c.dashedBorder }}
-                              >
-                                <div className="flex items-center justify-between text-xs" style={{ color: c.textSecondary }}>
-                                  <span className="font-medium">{formatPairTitle(slot.pairNumber, slot.label)}</span>
-                                  <span>{slot.timeSpan}</span>
-                                </div>
-                                <div className="mt-3 flex items-center gap-2 text-sm font-medium" style={{ color: c.textSecondary }}>
-                                  <Coffee className="h-4 w-4" />
-                                  <span>Окно · свободное время</span>
-                                </div>
-                                {slotDiff && (
-                                  <div className="mt-2 text-xs font-medium" style={{ color: c.accent }}>
-                                    {slotDiff.badges.join(' · ')} · {slotDiff.summary}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <div
-                                className="overflow-hidden rounded-lg border transition-all"
-                                style={{
-                                  backgroundColor: isNow ? c.accentActiveBg : c.surface,
-                                  borderColor: isNow
-                                    ? c.accentActiveBg
-                                    : isHalfBreak
-                                      ? c.pine
-                                      : isNext
-                                        ? c.pine
-                                        : c.border,
-                                  opacity: isPast && !isNow && !isHalfBreak ? 0.58 : 1,
-                                  color: fg,
-                                }}
-                              >
-                                <div className="p-4.5">
-                                  <div className="flex items-start justify-between gap-3">
-                                    <div className="flex items-baseline gap-2">
-                                      <span
-                                        className="text-[22px] font-medium leading-none"
-                                        style={{
-                                          fontFamily: 'var(--font-display)',
-                                          color: isNow ? fg : isHalfBreak || isNext ? c.pine : c.textSecondary,
-                                        }}
-                                      >
-                                        {formatPairCode(slot.pairNumber, slot.label)}
-                                      </span>
-                                      {isHalfBreak && (
-                                        <span className="text-xs font-medium" style={{ color: c.pine }}>
-                                          Перемена {liveStatus.breakTotalMinutes} мин ·{' '}
-                                          {liveStatus.sublabel.split('· ')[1] ?? liveStatus.sublabel}
-                                        </span>
-                                      )}
-                                      {isNow && !isHalfBreak && (
-                                        <span className="text-xs font-medium" style={{ color: fg }}>
-                                          Идёт сейчас · {liveStatus.sublabel.split('· ').slice(-1)[0]}
-                                        </span>
-                                      )}
-                                      {isNext && !isNow && !isHalfBreak && (
-                                        <span className="text-xs font-medium" style={{ color: c.pine }}>
-                                          Следующая пара
-                                        </span>
-                                      )}
-                                      {isPast && !isNow && !isHalfBreak && (
-                                        <span className="text-xs" style={{ color: c.textSecondary }}>
-                                          Завершена
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <div className="text-right">
-                                      <div className="text-[15px] font-medium" style={{ color: fg }}>
-                                        {slot.timeSpan}
-                                      </div>
-                                      {slot.halves.length > 1 && (
-                                        <div className="text-xs" style={{ color: fgMuted }}>
-                                          {slot.halves[0]} · {slot.halves[1]}
-                                          {innerBreak ? ` · перем. ${innerBreak[2]} мин` : ''}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  <h2
-                                    className="mt-3 text-[19px] font-medium leading-snug"
-                                    style={{ fontFamily: 'var(--font-display)', color: fg }}
-                                  >
-                                    {slot.title}
-                                  </h2>
-
-                                  {slotDiff && (
-                                    <div
-                                      className="mt-2 rounded-md border px-2.5 py-1.5 text-xs"
-                                      style={{
-                                        backgroundColor: isNow ? 'rgba(255,255,255,0.12)' : c.surfaceMuted,
-                                        borderColor: isNow ? 'rgba(255,255,255,0.3)' : c.accent,
-                                        color: isNow ? fg : c.text,
-                                      }}
-                                    >
-                                      <span className="font-medium" style={{ color: isNow ? fg : c.accent }}>
-                                        {slotDiff.badges.join(' · ')}
-                                      </span>
-                                      <span className="mx-1.5 opacity-60">·</span>
-                                      <span style={{ color: isNow ? fg : c.textSoft }}>{slotDiff.summary}</span>
-                                    </div>
-                                  )}
-
-                                  {slot.details.length > 0 && (
-                                    <p className="mt-1 text-sm" style={{ color: fgMuted }}>
-                                      {slot.details.join(' · ')}
-                                    </p>
-                                  )}
-
-                                  {isTeacherMode && slot.groups && slot.groups.length > 0 ? (
-                                    <div className="mt-2.5 flex flex-wrap gap-2">
-                                      {slot.groups.map((grp) => (
-                                        <button
-                                          key={grp}
-                                          onClick={() => openGroupFromTeacher(grp)}
-                                          className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium"
-                                          style={{
-                                            backgroundColor: isNow ? 'rgba(255,255,255,0.14)' : c.bg,
-                                            borderColor: isNow ? 'rgba(255,255,255,0.35)' : c.border,
-                                            color: fg,
-                                          }}
-                                        >
-                                          <span>{grp}</span>
-                                          <ArrowUpRight className="h-3 w-3 opacity-75" />
-                                        </button>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    slot.teachers.length > 0 && (
-                                      <div className="mt-2.5 flex flex-wrap gap-3">
-                                        {slot.teachers.map((teacher) => (
-                                          <button
-                                            key={teacher}
-                                            onClick={() => openTeacherInDir(teacher)}
-                                            className="inline-flex items-center gap-1 text-sm hover:underline"
-                                            style={{ color: isNow ? fg : c.textSoft }}
-                                          >
-                                            <span>{teacher}</span>
-                                            <ArrowUpRight className="h-3.5 w-3.5 opacity-70" />
-                                          </button>
-                                        ))}
-                                      </div>
-                                    )
-                                  )}
-
-                                  {slotNote && (
-                                    <button
-                                      onClick={() =>
-                                        setEditingNote({
-                                          key: slotNoteKey,
-                                          title: `${formatPairTitle(slot.pairNumber, slot.label)} · ${slot.title}`,
-                                          text: slotNote,
-                                        })
-                                      }
-                                      className="mt-2.5 block w-full rounded-md px-2.5 py-1.5 text-left text-xs"
-                                      style={{
-                                        backgroundColor: isNow ? 'rgba(255,255,255,0.14)' : c.surfaceMuted,
-                                        color: fg,
-                                      }}
-                                    >
-                                      Заметка: {slotNote}
-                                    </button>
-                                  )}
-
-                                  <div
-                                    className="mt-3.5 flex items-center justify-between border-t pt-2.5 text-xs"
-                                    style={{ borderColor: isNow ? 'rgba(255,255,255,0.18)' : c.borderSubtle }}
-                                  >
-                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                      {slot.rawRoom ? (
-                                        <button
-                                          onClick={() => openRoomInDir(slot.rawRoom)}
-                                          className="inline-flex items-center gap-1 font-medium hover:underline"
-                                          style={{ color: fg }}
-                                        >
-                                          <MapPin className="h-3 w-3 opacity-70" />
-                                          <span>{slot.room || slot.rawRoom}</span>
-                                        </button>
-                                      ) : null}
-                                      {navHint?.building && (
-                                        <span
-                                          className="font-medium"
-                                          style={{
-                                            color: isNow
-                                              ? fg
-                                              : navHint.building.includes('1')
-                                                ? c.pine
-                                                : c.accent,
-                                          }}
-                                        >
-                                          {navHint.building}
-                                        </span>
-                                      )}
-                                      {navHint?.zoneLabel && (
-                                        <span className="text-[11px]" style={{ color: fgMuted }}>
-                                          · {navHint.zoneLabel}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <button
-                                      onClick={() =>
-                                        setEditingNote({
-                                          key: slotNoteKey,
-                                          title: `${formatPairTitle(slot.pairNumber, slot.label)} · ${slot.title}`,
-                                          text: slotNote,
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium"
-                                      style={{ color: fgMuted }}
-                                    >
-                                      <Pencil className="h-3 w-3" />
-                                      <span>{slotNote ? 'Изм.' : 'Заметка'}</span>
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {(isNow || isHalfBreak) && (
-                                  <div
-                                    className="h-0.5 w-full"
-                                    style={{ backgroundColor: isNow ? 'rgba(0,0,0,0.18)' : c.border }}
-                                  >
-                                    <div
-                                      className="h-full transition-all duration-300"
-                                      style={{
-                                        width: `${liveStatus.progressPercent}%`,
-                                        backgroundColor: isNow ? fg : c.pine,
-                                      }}
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
+                  {lessonSpans.length > 0 && dayEnd > dayStart && (
+                    <div className="mt-5">
+                      <button
+                        onClick={() => focus && scrollToPair(focus.slot.pairNumber)}
+                        className="block w-full py-2"
+                        aria-label={`Учебный день пройден на ${dayPercent}%`}
+                      >
+                        <span className="daybar">
+                          <span className="daybar-fill" style={{ clipPath: `inset(0 ${100 - dayPercent}% 0 0 round 999px)` }} />
+                        </span>
+                      </button>
+                      <div className="flex justify-between text-xs tabular-nums hero-mute">
+                        <span>{firstTime}</span>
+                        <span>{lastTime}</span>
+                      </div>
                     </div>
                   )}
-                </>
+                </div>
+              </section>
+
+              {visibleSlots.length === 0 ? (
+                <div className="card p-6 text-center">
+                  <Coffee className="mx-auto h-7 w-7 text-green" />
+                  <p className="mt-2 font-semibold">Занятий нет</p>
+                  <p className="mt-1 text-sm text-mute">
+                    {isTeacherMode ? `У преподавателя ${activeTeacher ?? ''}` : `У группы ${activeGroup ?? ''}`} на {schedule.dateText || 'выбранный день'} пары не назначены.
+                  </p>
+                  <button onClick={openPicker} className="chip mt-4">{isTeacherMode ? 'Выбрать преподавателя' : 'Выбрать другую группу'}</button>
+                </div>
+              ) : (
+                <ol className="pt-2">
+                  {visibleSlots.map((slot, idx) => {
+                    const prevSlot = idx > 0 ? visibleSlots[idx - 1] : null;
+                    const gap = prevSlot ? computeBreakBetween(prevSlot.timeSpan, slot.timeSpan) : null;
+                    const isBreakNow = gap ? isToday && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1] : false;
+                    const transition = computeCampusTransition(prevSlot, slot, gap?.[2] ?? null);
+                    const span = parseSpanMinutes(slot.timeSpan);
+                    const isNow = !slot.isEmpty && current?.slot === slot;
+                    const isNext = !current && upcoming?.slot === slot;
+                    const isPast = isToday && span !== null && effectiveNowMins >= span[1];
+                    const pct = isNow && span ? ((effectiveNowMins - span[0]) * 100) / (span[1] - span[0]) : 0;
+                    const inner = getInnerBreak(slot.halves);
+                    const note = notesMap[`${notePrefix}_${slot.pairNumber}`] ?? '';
+                    const diff = scheduleDiff.byPair[slot.pairNumber];
+                    const hint = getRoomNavHint(slot, prevSlot, gap?.[2] ?? null);
+                    const [start, end] = slot.timeSpan.split('–');
+
+                    return (
+                      <li key={slot.pairNumber} id={`pair-${slot.pairNumber}`}>
+                        {gap && (
+                          <div className={`ml-[60px] py-2 text-[13px] ${isBreakNow ? 'font-semibold text-green' : 'text-mute'}`}>
+                            {gap[2] >= 25 ? 'Большая перемена' : 'Перемена'} {gap[2]} мин
+                            {isBreakNow && `, осталось ${formatMinutesRemaining(gap[1] - effectiveNowMins)}`}
+                            {transition && !isPast && <span className="block font-medium text-alert">{transition}</span>}
+                          </div>
+                        )}
+                        <div className="flex gap-3">
+                          <div className={`w-12 shrink-0 pt-3.5 text-right tabular-nums ${isPast ? 'opacity-50' : ''}`}>
+                            <div className={`text-base font-semibold ${isNow || isNext ? 'text-green' : ''}`}>{start}</div>
+                            <div className="text-xs text-mute">{end}</div>
+                          </div>
+
+                          {slot.isEmpty ? (
+                            <div className="min-w-0 flex-1 rounded-2xl border border-dashed border-line px-4 py-3.5 text-sm text-mute">
+                              <span className="flex items-center gap-2"><Coffee className="h-4 w-4" />Окно, {formatPairTitle(slot.pairNumber, slot.label)}</span>
+                              {diff && <span className="mt-1 block text-alert">{diff.summary}</span>}
+                            </div>
+                          ) : isPast && !diff && !note ? (
+                            <article className="card min-w-0 flex-1 px-4 py-2.5 opacity-60">
+                              <div className="flex items-center gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <h2 className="truncate text-[15px] font-semibold">{slot.title}</h2>
+                                  <p className="truncate text-[13px] text-mute">
+                                    Прошла{slot.rawRoom ? `, ауд. ${slot.room || slot.rawRoom}` : ''}
+                                  </p>
+                                </div>
+                                <button onClick={() => editNote(slot)} className="icon-btn -mr-2" aria-label="Добавить заметку">
+                                  <Pencil className="h-4 w-4 text-mute" />
+                                </button>
+                              </div>
+                            </article>
+                          ) : (
+                            <article className={`card relative min-w-0 flex-1 overflow-hidden ${isNow ? 'card-now' : ''}`}>
+                              <div className={`px-4 pt-3.5 ${isPast ? 'opacity-55' : ''}`}>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={`text-[13px] font-medium ${isNow || isNext ? 'text-green' : 'text-mute'}`}>
+                                    {formatPairTitle(slot.pairNumber, slot.label)}
+                                    {isNow ? ', идёт' : isNext ? ', следующая' : isPast ? ', прошла' : ''}
+                                  </span>
+                                  <button onClick={() => editNote(slot)} className="icon-btn -my-2 -mr-2" aria-label={note ? 'Изменить заметку' : 'Добавить заметку'}>
+                                    <Pencil className="h-4 w-4 text-mute" />
+                                  </button>
+                                </div>
+                                <h2 className="mt-1 text-[17px] font-semibold leading-snug">{slot.title}</h2>
+                                {diff && (
+                                  <p className="mt-2 rounded-xl bg-alert-soft px-3 py-1.5 text-[13px] text-alert">
+                                    <strong>{diff.badges.join(', ')}.</strong> {diff.summary}
+                                  </p>
+                                )}
+                                {slot.details.length > 0 && <p className="mt-1 text-sm text-mute">{slot.details.join(', ')}</p>}
+                                {(isNow || isNext) && slot.halves.length > 1 && (
+                                  <p className="mt-1 text-[13px] text-mute tabular-nums">
+                                    Половины: {slot.halves[0]} и {slot.halves[1]}{inner ? `, перемена ${inner[2]} мин` : ''}
+                                  </p>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-x-3">
+                                  {isTeacherMode
+                                    ? slot.groups?.map((grp) => (
+                                        <button key={grp} onClick={() => openGroupFromTeacher(grp)} className="link-btn">
+                                          <Users className="h-3.5 w-3.5" />{grp}
+                                        </button>
+                                      ))
+                                    : slot.teachers.map((t) => (
+                                        <button key={t} onClick={() => openTeacherInDir(t)} className="link-btn">
+                                          <User className="h-3.5 w-3.5" />{t}
+                                        </button>
+                                      ))}
+                                </div>
+                              </div>
+
+                              {note && (
+                                <button onClick={() => editNote(slot)} className="mx-4 mb-2 block w-[calc(100%-2rem)] rounded-xl bg-soft px-3 py-2 text-left text-[13px]">
+                                  {note}
+                                </button>
+                              )}
+
+                              <div className="px-4 pb-3.5 pt-1">
+                                {slot.rawRoom ? (
+                                  <button onClick={() => openRoomInDir(slot.rawRoom)} className={`room-tag ${isNow ? 'room-tag-now' : ''}`}>
+                                    <MapPin className="h-4 w-4 shrink-0" />
+                                    <span className="font-semibold">{slot.room || slot.rawRoom}</span>
+                                    {hint?.building && <span className="opacity-75">{hint.building}</span>}
+                                  </button>
+                                ) : (
+                                  <span className="text-[13px] text-mute">Аудитория не указана</span>
+                                )}
+                              </div>
+                              {isNow && <div className="h-1.5 bg-soft"><div className="h-full bg-green" style={{ width: `${pct}%` }} /></div>}
+                            </article>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
               )}
+
+              {isTeacherMode && teacherSession && (
+                <section className="card p-4">
+                  <h2 className="font-semibold">Сообщить группе</h2>
+                  <p className="mt-0.5 text-[13px] text-mute">Вы вошли как {teacherSession.teacher} — писать можно только группам своих пар.</p>
+                  <div className="mt-2 divide-y divide-line">
+                    {activeLessons.flatMap((lesson) =>
+                      (lesson.groups ?? []).map((group) => (
+                        <div key={`${lesson.pairNumber}-${group}`} className="flex items-center gap-3 py-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-semibold">{group}, {formatPairTitle(lesson.pairNumber)}</div>
+                            <div className="truncate text-[13px] text-mute">{lesson.timeSpan} {lesson.title}</div>
+                          </div>
+                          <button onClick={() => openNoticeComposer(group, lesson.pairNumber)} className="btn-primary shrink-0">Написать</button>
+                        </div>
+                      )),
+                    )}
+                    {activeLessons.every((l) => !l.groups?.length) && <p className="py-2 text-sm text-mute">Сегодня в расписании нет групп для сообщений.</p>}
+                  </div>
+                </section>
+              )}
+
+              {!isTeacherMode && activeGroup && pushSavedGroup !== activeGroup && (
+                <section className="card flex items-center gap-3 p-4">
+                  <BellRing className="h-5 w-5 shrink-0 text-green" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold">Сообщения от преподавателей</div>
+                    <p className="text-[13px] text-mute">Узнавайте об отмене и переносе пар</p>
+                  </div>
+                  <button onClick={subscribeToGroupPush} disabled={pushBusy} className="btn-primary shrink-0">
+                    {pushBusy ? 'Подключаем…' : 'Включить'}
+                  </button>
+                </section>
+              )}
+              {pushFeedback && <p className="px-1 text-[13px] text-mute" role="status">{pushFeedback}</p>}
+              <div className="flex justify-center"><PWAInstallButton colors={c} /></div>
             </div>
           )}
 
           {activeTab === 'GROUPS' && (
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs" style={{ color: c.textSecondary }}>
-                  Все группы · {allGroups.length}
-                </p>
-                <h1 className="mt-1 text-[28px] font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                  Учебные группы
-                </h1>
-                <div className="relative mt-3.5">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
-                    style={{ color: c.textSecondary }}
-                  />
-                  <input
-                    value={groupQuery}
-                    onChange={(e) => setGroupQuery(e.target.value)}
-                    maxLength={80}
-                    placeholder="Найти группу, например 1ТОР-25…"
-                    className="w-full rounded-lg border py-2.5 pl-9 pr-3 text-base outline-none sm:text-sm"
-                    style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}
-                  />
-                </div>
-                {courses.length > 0 && (
-                  <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
-                    <button
-                      onClick={() => setCourseFilter(null)}
-                      className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium"
-                      style={{
-                        backgroundColor: courseFilter === null ? c.primaryBtnBg : c.surface,
-                        color: courseFilter === null ? c.primaryBtnText : c.text,
-                        borderColor: courseFilter === null ? c.primaryBtnBg : c.border,
-                      }}
-                    >
-                      Все
-                    </button>
-                    {courses.map((crs) => (
-                      <button
-                        key={crs}
-                        onClick={() => setCourseFilter(crs)}
-                        className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium"
-                        style={{
-                          backgroundColor: courseFilter === crs ? c.primaryBtnBg : c.surface,
-                          color: courseFilter === crs ? c.primaryBtnText : c.text,
-                          borderColor: courseFilter === crs ? c.primaryBtnBg : c.border,
-                        }}
-                      >
-                        {crs} курс
-                      </button>
-                    ))}
-                  </div>
-                )}
+            <div>
+              <h1 className="page-title">Группы</h1>
+              <label className="search mt-3">
+                <Search className="h-5 w-5 text-mute" />
+                <input value={groupQuery} onChange={(e) => setGroupQuery(e.target.value)} maxLength={80} placeholder="Например, 1ТОР-25" aria-label="Найти группу" />
+              </label>
+              <div className="scroll-x -mx-4 mt-3 flex gap-2 px-4">
+                <button onClick={() => setCourseFilter(null)} className="chip" aria-pressed={courseFilter === null}>Все курсы</button>
+                {courses.map((crs) => (
+                  <button key={crs} onClick={() => setCourseFilter(crs)} className="chip" aria-pressed={courseFilter === crs}>{crs} курс</button>
+                ))}
               </div>
-
-              <div className="space-y-2.5">
-                {filteredGroups.map((g) => {
-                  const slots = schedule?.groups[g] ?? [];
-                  const active = slots.filter((s) => !s.isEmpty);
-                  const isCur = g === activeGroup;
-                  const isFav = favoriteGroups.includes(g);
-                  const crs = getCourseNumber(g, schedule?.dateIso ?? null);
-                  return (
-                    <div
-                      key={g}
-                      onClick={() => {
-                        selectGroup(g);
-                        setActiveTab('SCHEDULE');
-                      }}
-                      className="cursor-pointer rounded-lg border p-4 transition-colors"
-                      style={{
-                        backgroundColor: c.surface,
-                        borderColor: isCur ? c.accent : c.border,
-                      }}
-                    >
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                              {g}
-                            </span>
-                            {isCur && (
-                              <span className="text-[11px] font-medium" style={{ color: c.accent }}>
-                                Выбрана
+              {filteredGroups.length === 0 && <p className="card mt-4 p-5 text-center text-sm text-mute">Такой группы нет в расписании. Проверьте название или выберите «Все курсы».</p>}
+              {[...courses, null].map((crs) => {
+                const list = filteredGroups.filter((g) => getCourseNumber(g, schedule?.dateIso ?? null) === crs);
+                if (!list.length) return null;
+                return (
+                  <section key={crs ?? 'other'} className="mt-5">
+                    <h2 className="mb-2 font-semibold">{crs ? `${crs} курс` : 'Другие'}</h2>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {list.map((g) => {
+                        const lessons = (schedule?.groups[g] ?? []).filter((s) => !s.isEmpty);
+                        const isFav = favoriteGroups.includes(g);
+                        return (
+                          <div key={g} className={`card relative ${g === activeGroup ? 'card-now' : ''}`}>
+                            <button
+                              onClick={() => { selectGroup(g); switchRole('STUDENT'); setActiveTab('SCHEDULE'); window.scrollTo(0, 0); }}
+                              className="block w-full p-3.5 text-left"
+                            >
+                              <span className="block truncate pr-7 text-[17px] font-semibold">{g}</span>
+                              <span className="mt-1 block text-[13px] text-mute">
+                                {lessons.length ? `Пар: ${lessons.length}, с ${lessons[0].timeSpan.split('–')[0]}` : 'Нет пар'}
                               </span>
-                            )}
+                            </button>
+                            <button onClick={() => toggleFavorite(g)} className="icon-btn absolute right-0.5 top-1" aria-label="Избранное" aria-pressed={isFav}>
+                              <Star className={`h-4 w-4 ${isFav ? 'fill-current text-green' : 'text-mute'}`} />
+                            </button>
                           </div>
-                          <div className="mt-0.5 text-xs" style={{ color: c.textSecondary }}>
-                            {crs ? `${crs} курс · ` : ''}
-                            {active.length} занятий
-                          </div>
-                        </div>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleFavorite(g);
-                          }}
-                          className="rounded-md p-1.5"
-                        >
-                          <Star
-                            className="h-4 w-4"
-                            style={{ color: isFav ? c.accent : c.textSecondary }}
-                            fill={isFav ? c.accent : 'none'}
-                          />
-                        </button>
-                      </div>
-                      {active.length > 0 && (
-                        <div className="mt-3 space-y-1 border-t pt-2.5" style={{ borderColor: c.borderSubtle }}>
-                          {active.slice(0, 3).map((lesson) => (
-                            <div key={lesson.pairNumber} className="flex items-center gap-2 text-xs">
-                              <span className="w-6 shrink-0 font-medium" style={{ color: c.textSecondary }}>
-                                {formatPairCode(lesson.pairNumber, lesson.label)}
-                              </span>
-                              <span className="flex-1 truncate">{lesson.title}</span>
-                              {lesson.room && (
-                                <span className="shrink-0" style={{ color: c.textSecondary }}>
-                                  {lesson.room}
-                                </span>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
+                  </section>
+                );
+              })}
             </div>
           )}
 
           {activeTab === 'DIRECTORY' && (
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs" style={{ color: c.textSecondary }}>
-                  Преподаватели и аудитории
-                </p>
-                <h1 className="mt-1 text-[28px] font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                  Поиск по колледжу
-                </h1>
-                <div className="relative mt-3.5">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
-                    style={{ color: c.textSecondary }}
-                  />
-                  <input
-                    value={dirQuery}
-                    onChange={(e) => {
-                      setDirQuery(e.target.value);
-                      setSelectedDirEntry(null);
-                    }}
-                    maxLength={80}
-                    placeholder="Фамилия преподавателя, аудитория 63…"
-                    className="w-full rounded-lg border py-2.5 pl-9 pr-3 text-base outline-none sm:text-sm"
-                    style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}
-                  />
-                </div>
-                <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
-                  {(
-                    [
-                      ['ALL', 'Все'],
-                      ['FREE_ROOMS', 'Свободные кабинеты'],
-                      ['TEACHERS', 'Преподаватели'],
-                      ['ROOMS', 'Аудитории'],
-                      ['BUILDING_1', 'Корпус 1'],
-                      ['BUILDING_2', 'Корпус 2'],
-                    ] as Array<[DirFilter, string]>
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      onClick={() => setDirFilter(key)}
-                      className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium"
-                      style={{
-                        backgroundColor: dirFilter === key ? c.primaryBtnBg : c.surface,
-                        color: dirFilter === key ? c.primaryBtnText : c.text,
-                        borderColor: dirFilter === key ? c.primaryBtnBg : c.border,
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+            <div>
+              <h1 className="page-title">Поиск</h1>
+              <label className="search mt-3">
+                <Search className="h-5 w-5 text-mute" />
+                <input value={dirQuery} onChange={(e) => { setDirQuery(e.target.value); setSelectedDirEntry(null); }} maxLength={80} placeholder="Фамилия или аудитория" aria-label="Поиск преподавателя или аудитории" />
+                {dirQuery && <button onClick={() => setDirQuery('')} className="icon-btn -mr-3" aria-label="Очистить"><X className="h-4 w-4" /></button>}
+              </label>
+              <div className="scroll-x -mx-4 mt-3 flex gap-2 px-4">
+                {([['ALL', 'Все'], ['FREE_ROOMS', 'Свободные кабинеты'], ['TEACHERS', 'Преподаватели'], ['ROOMS', 'Аудитории'], ['BUILDING_1', `Корпус 1 (${campusStats.k1})`], ['BUILDING_2', `Корпус 2 (${campusStats.k2})`]] as Array<[DirFilter, string]>).map(([key, label]) => (
+                  <button key={key} onClick={() => setDirFilter(key)} className="chip" aria-pressed={dirFilter === key}>{label}</button>
+                ))}
               </div>
 
-              {/* Campus & Room Navigator Overview */}
-              {dirFilter !== 'FREE_ROOMS' && dirFilter !== 'TEACHERS' && !dirQuery.trim() && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    onClick={() => setDirFilter(dirFilter === 'BUILDING_1' ? 'ALL' : 'BUILDING_1')}
-                    className="rounded-lg border p-3 text-left transition-colors"
-                    style={{
-                      backgroundColor: c.surface,
-                      borderColor: dirFilter === 'BUILDING_1' ? c.pine : c.border,
-                    }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium" style={{ color: c.pine }}>
-                        Корпус 1
-                      </span>
-                      <Building2 className="h-3.5 w-3.5" style={{ color: c.pine }} />
-                    </div>
-                    <div className="mt-1 text-[11px]" style={{ color: c.textSecondary }}>
-                      Главный корпус · ауд. 50+
-                    </div>
-                    <div className="mt-1 text-xs font-medium" style={{ color: c.text }}>
-                      {campusStats.k1} аудиторий
-                    </div>
-                  </button>
-                  <button
-                    onClick={() => setDirFilter(dirFilter === 'BUILDING_2' ? 'ALL' : 'BUILDING_2')}
-                    className="rounded-lg border p-3 text-left transition-colors"
-                    style={{
-                      backgroundColor: c.surface,
-                      borderColor: dirFilter === 'BUILDING_2' ? c.accent : c.border,
-                    }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium" style={{ color: c.accent }}>
-                        Корпус 2
-                      </span>
-                      <Building2 className="h-3.5 w-3.5" style={{ color: c.accent }} />
-                    </div>
-                    <div className="mt-1 text-[11px]" style={{ color: c.textSecondary }}>
-                      Ауд. 1–49 · мастерские · столовая
-                    </div>
-                    <div className="mt-1 text-xs font-medium" style={{ color: c.text }}>
-                      {campusStats.k2} помещений
-                    </div>
-                  </button>
-                </div>
-              )}
-
               {dirFilter === 'FREE_ROOMS' ? (
-                <div className="space-y-3">
-                  <div className="flex gap-1.5 overflow-x-auto pb-1">
+                <div className="mt-4">
+                  <div className="scroll-x -mx-4 flex gap-2 px-4">
                     {(schedule?.bells ?? []).map((b) => (
-                      <button
-                        key={b.pairNumber}
-                        onClick={() => setSelectedFreePair(b.pairNumber)}
-                        className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium"
-                        style={{
-                          backgroundColor: selectedFreePair === b.pairNumber ? c.primaryBtnBg : c.surface,
-                          color: selectedFreePair === b.pairNumber ? c.primaryBtnText : c.text,
-                          borderColor: selectedFreePair === b.pairNumber ? c.primaryBtnBg : c.border,
-                        }}
-                      >
+                      <button key={b.pairNumber} onClick={() => setSelectedFreePair(b.pairNumber)} className="chip" aria-pressed={selectedFreePair === b.pairNumber}>
                         {formatPairTitle(b.pairNumber, b.label)}
                       </button>
                     ))}
                   </div>
-
-                  <div className="flex items-center justify-between text-sm font-medium">
-                    <span style={{ color: c.pine }}>
-                      Свободно на {formatPairTitle(selectedFreePair)}
-                    </span>
-                    <span className="text-xs" style={{ color: c.textSecondary }}>
-                      {freeRooms.length}
-                    </span>
+                  <p className="mb-2 mt-4 font-semibold">Свободных кабинетов: {freeRooms.length}</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {freeRooms.map((fr) => (
+                      <button key={fr.room} onClick={() => openRoomInDir(fr.room)} className="card px-2 py-3 text-center">
+                        <span className="block truncate font-semibold">{fr.room}</span>
+                        <span className="block text-xs text-mute">{fr.building || 'корпус не указан'}</span>
+                      </button>
+                    ))}
                   </div>
-
-                  {freeRooms.length === 0 ? (
-                    <div
-                      className="rounded-lg border p-5 text-center text-sm"
-                      style={{ backgroundColor: c.surface, borderColor: c.border, color: c.textSecondary }}
-                    >
-                      Свободных аудиторий на эту пару не найдено
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {freeRooms.map((fr) => (
-                        <button
-                          key={fr.room}
-                          onClick={() => openRoomInDir(fr.room)}
-                          className="flex w-full items-center justify-between rounded-lg border px-3.5 py-2.5 text-left"
-                          style={{ backgroundColor: c.surface, borderColor: c.border }}
-                        >
-                          <span className="text-sm font-medium">{fr.room}</span>
-                          {fr.building && (
-                            <span
-                              className="text-xs font-medium"
-                              style={{ color: fr.building.includes('1') ? c.pine : c.accent }}
-                            >
-                              {fr.building}
-                            </span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
               ) : (
                 <>
-                  {selectedDirEntry && (
-                    <div
-                      className="rounded-lg border p-4"
-                      style={{ backgroundColor: c.surface, borderColor: c.accent }}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-medium" style={{ color: c.accent }}>
-                            {selectedDirEntry.isTeacher ? 'Преподаватель' : 'Аудитория'}
-                          </div>
-                          <h2 className="mt-0.5 text-xl font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                            {selectedDirEntry.name}
-                          </h2>
+                  {[
+                    { title: 'Преподаватели', items: filteredTeachers, Icon: User, prefix: 'Пары' },
+                    { title: 'Аудитории', items: filteredRooms, Icon: Building2, prefix: 'Занята на парах' },
+                  ].map(({ title, items, Icon, prefix }) =>
+                    items.length > 0 ? (
+                      <section key={title} className="mt-5">
+                        <h2 className="mb-2 font-semibold">{title} <span className="font-normal text-mute">{items.length}</span></h2>
+                        <div className="card divide-y divide-line">
+                          {items.map((e) => (
+                            <button key={e.id} onClick={() => setSelectedDirEntry(e)} className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left">
+                              <span className="avatar"><Icon className="h-4 w-4" /></span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[15px] font-medium">{e.name}</span>
+                                <span className="block truncate text-[13px] text-mute">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ')}</span>
+                              </span>
+                              <ArrowRight className="h-4 w-4 text-mute" />
+                            </button>
+                          ))}
                         </div>
-                        <button
-                          onClick={() => setSelectedDirEntry(null)}
-                          className="rounded-md border p-1.5"
-                          style={{ borderColor: c.border }}
-                        >
-                          <ArrowLeft className="h-4 w-4" />
-                        </button>
-                      </div>
-                      <div className="mt-3 divide-y border-t" style={{ borderColor: c.border }}>
-                        {(schedule?.bells ?? []).map((bell) => {
-                          const matches = selectedDirEntry.slots.filter((s) => s.pairNumber === bell.pairNumber);
-                          return (
-                            <div key={bell.pairNumber} className="flex gap-3 py-2.5 text-sm">
-                              <div className="w-14 shrink-0">
-                                <div className="font-medium" style={{ color: c.textSecondary }}>
-                                  {formatPairCode(bell.pairNumber, bell.label)}
-                                </div>
-                                <div className="text-xs" style={{ color: c.textSecondary }}>
-                                  {bell.timeSpan.split('–')[0]}
-                                </div>
-                              </div>
-                              {matches.length === 0 ? (
-                                <span className="opacity-60" style={{ color: c.textSecondary }}>
-                                  Свободно
-                                </span>
-                              ) : (
-                                <div className="flex-1 space-y-1.5">
-                                  {matches.map((m, i) => (
-                                    <div key={`${m.group}-${i}`} className="flex items-start justify-between gap-2">
-                                      <div>
-                                        <div className="font-medium">{m.title}</div>
-                                        <div className="text-xs" style={{ color: c.textSecondary }}>
-                                          {selectedDirEntry.isTeacher
-                                            ? [m.room, m.building].filter(Boolean).join(' · ')
-                                            : [m.building, ...m.teachers].filter(Boolean).join(' · ')}
-                                        </div>
-                                      </div>
-                                      <button
-                                        onClick={() => openGroupFromTeacher(m.group)}
-                                        className="shrink-0 rounded-md border px-2 py-0.5 text-xs font-medium"
-                                        style={{ backgroundColor: c.bg, borderColor: c.border }}
-                                      >
-                                        {m.group} →
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                      </section>
+                    ) : null,
                   )}
-
-                  {filteredTeachers.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-sm font-medium">
-                        <span>Преподаватели</span>
-                        <span className="text-xs" style={{ color: c.textSecondary }}>
-                          {filteredTeachers.length}
-                        </span>
-                      </div>
-                      {filteredTeachers.map((t) => (
-                        <button
-                          key={t.id}
-                          onClick={() => setSelectedDirEntry(t)}
-                          className="flex w-full items-center justify-between rounded-lg border px-3.5 py-2.5 text-left"
-                          style={{
-                            backgroundColor: c.surface,
-                            borderColor: selectedDirEntry?.id === t.id ? c.accent : c.border,
-                          }}
-                        >
-                          <div>
-                            <div className="text-sm font-medium">{t.name}</div>
-                            <div className="text-xs" style={{ color: c.textSecondary }}>
-                              Пары:{' '}
-                              {[...new Set(t.slots.map((s) => formatPairCode(s.pairNumber, s.label)))].join(', ')}
-                            </div>
-                          </div>
-                          <ArrowRight className="h-4 w-4" style={{ color: c.textSecondary }} />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {filteredRooms.length > 0 && (
-                    <div className="space-y-2 pt-2">
-                      <div className="flex items-center justify-between text-sm font-medium">
-                        <span>Аудитории и корпуса</span>
-                        <span className="text-xs" style={{ color: c.textSecondary }}>
-                          {filteredRooms.length}
-                        </span>
-                      </div>
-                      {filteredRooms.map((r) => (
-                        <button
-                          key={r.id}
-                          onClick={() => setSelectedDirEntry(r)}
-                          className="flex w-full items-center justify-between rounded-lg border px-3.5 py-2.5 text-left"
-                          style={{
-                            backgroundColor: c.surface,
-                            borderColor: selectedDirEntry?.id === r.id ? c.accent : c.border,
-                          }}
-                        >
-                          <div>
-                            <div className="text-sm font-medium">{r.name}</div>
-                            <div className="text-xs" style={{ color: c.textSecondary }}>
-                              Занято:{' '}
-                              {[...new Set(r.slots.map((s) => formatPairCode(s.pairNumber, s.label)))].join(', ')}
-                            </div>
-                          </div>
-                          <ArrowRight className="h-4 w-4" style={{ color: c.textSecondary }} />
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {filteredTeachers.length + filteredRooms.length === 0 && <p className="card mt-4 p-5 text-center text-sm text-mute">Ничего не найдено. Попробуйте только фамилию или номер аудитории.</p>}
                 </>
               )}
             </div>
           )}
 
           {activeTab === 'BELLS' && (
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs" style={{ color: c.textSecondary }}>
-                  Звонки
-                </p>
-                <h1 className="mt-1 text-[28px] font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                  Расписание звонков
-                </h1>
-                <p className="mt-1 text-sm" style={{ color: c.textSecondary }}>
-                  Актуальная сетка с kumgk.ru · с учётом всех перемен
-                </p>
-                <hr className="mt-3.5" style={{ borderColor: c.border }} />
-              </div>
-
-              {(schedule?.bells ?? []).map((bell, idx, arr) => {
-                const span = parseSpanMinutes(bell.timeSpan);
-                const active = span ? effectiveNowMins >= span[0] && effectiveNowMins < span[1] : false;
-                const innerBreak = getInnerBreak(bell.halves);
-                const isInnerBreakNow =
-                  innerBreak !== null && effectiveNowMins >= innerBreak[0] && effectiveNowMins < innerBreak[1];
-                const nextBell = arr[idx + 1];
-                const gap = nextBell ? computeBreakBetween(bell.timeSpan, nextBell.timeSpan) : null;
-                const isGapNow = gap !== null && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1];
-
-                return (
-                  <React.Fragment key={`${bell.pairNumber}-${idx}`}>
-                    <div
-                      className="rounded-lg border p-4"
-                      style={{
-                        backgroundColor: c.surface,
-                        borderColor: isInnerBreakNow ? c.pine : active ? c.accent : c.border,
-                      }}
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className="text-2xl font-medium"
-                            style={{
-                              fontFamily: 'var(--font-display)',
-                              color: isInnerBreakNow ? c.pine : active ? c.accent : c.textSecondary,
-                            }}
-                          >
-                            {formatPairCode(bell.pairNumber, bell.label)}
-                          </span>
-                          <div>
-                            <div className="text-[15px] font-medium">
-                              {bell.pairNumber === 0 ? 'Классный час' : `${bell.pairNumber} учебная пара`}
-                            </div>
-                            {isInnerBreakNow && innerBreak && (
-                              <div className="text-[11px] font-medium" style={{ color: c.pine }}>
-                                Перемена {innerBreak[2]} мин · осталось{' '}
-                                {formatMinutesRemaining(innerBreak[1] - effectiveNowMins)}
-                              </div>
-                            )}
-                            {!isInnerBreakNow && active && (
-                              <div className="text-[11px] font-medium" style={{ color: c.accent }}>
-                                Идёт сейчас
-                              </div>
-                            )}
+            <div>
+              <h1 className="page-title">Звонки</h1>
+              <ol className="card mt-3 overflow-hidden">
+                {(schedule?.bells ?? []).map((bell, idx, arr) => {
+                  const span = parseSpanMinutes(bell.timeSpan);
+                  const active = span ? effectiveNowMins >= span[0] && effectiveNowMins < span[1] : false;
+                  const inner = getInnerBreak(bell.halves);
+                  const next = arr[idx + 1];
+                  const gap = next ? computeBreakBetween(bell.timeSpan, next.timeSpan) : null;
+                  const gapNow = gap !== null && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1];
+                  return (
+                    <li key={`${bell.pairNumber}-${idx}`}>
+                      <div className={`flex items-center gap-4 px-4 py-3.5 ${active ? 'bg-green-soft' : ''}`}>
+                        <span className={`w-9 font-display text-xl font-semibold ${active ? 'text-green' : 'text-mute'}`}>{bell.pairNumber === 0 ? 'КЧ' : bell.pairNumber}</span>
+                        <div className="flex-1">
+                          <div className="text-lg font-semibold tabular-nums">{bell.timeSpan}</div>
+                          <div className="text-[13px] text-mute tabular-nums">
+                            {bell.halves.length >= 2 ? `${bell.halves[0]} и ${bell.halves[1]}` : formatPairTitle(bell.pairNumber, bell.label)}
+                            {inner ? `, перемена ${inner[2]} мин` : ''}
                           </div>
                         </div>
-                        <span
-                          className="text-[19px] font-medium"
-                          style={{
-                            fontFamily: 'var(--font-display)',
-                            color: isInnerBreakNow ? c.pine : active ? c.accent : c.text,
-                          }}
-                        >
-                          {bell.timeSpan}
-                        </span>
+                        {active && <span className="text-[13px] font-semibold text-green">идёт</span>}
                       </div>
-
-                      {bell.halves.length > 0 && (
-                        <div
-                          className="mt-3 flex flex-wrap items-center gap-2 border-t pt-2.5 text-xs"
-                          style={{ borderColor: c.borderSubtle, color: c.textSecondary }}
-                        >
-                          {bell.halves.length >= 2 && innerBreak ? (
-                            <>
-                              <span>1 пол. {bell.halves[0]}</span>
-                              <span
-                                className="font-medium"
-                                style={{ color: isInnerBreakNow ? c.pine : c.textSecondary }}
-                              >
-                                · перемена {innerBreak[2]} мин ·
-                              </span>
-                              <span>2 пол. {bell.halves[1]}</span>
-                            </>
-                          ) : (
-                            bell.halves.map((h, hIdx) => (
-                              <span key={hIdx}>{bell.halves.length === 1 ? h : `${hIdx + 1} пол. ${h}`}</span>
-                            ))
-                          )}
+                      {gap && (
+                        <div className={`border-y border-line px-4 py-1.5 text-[13px] ${gapNow ? 'bg-green-soft font-semibold text-green' : 'bg-soft text-mute'}`}>
+                          {gap[2] >= 25 ? 'Обед' : 'Перемена'} {gap[2]} мин, {formatMinutesToTime(gap[0])}–{formatMinutesToTime(gap[1])}
+                          {gapNow && `, осталось ${formatMinutesRemaining(gap[1] - effectiveNowMins)}`}
                         </div>
                       )}
-                    </div>
-
-                    {gap && (
-                      <div
-                        className="flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs"
-                        style={{
-                          backgroundColor: isGapNow ? c.surface : 'transparent',
-                          borderStyle: isGapNow ? 'solid' : 'dashed',
-                          borderColor: isGapNow ? c.pine : c.dashedBorder,
-                        }}
-                      >
-                        <span className="font-medium" style={{ color: isGapNow || gap[2] >= 25 ? c.pine : c.textSecondary }}>
-                          {isGapNow
-                            ? `Сейчас перемена · ${gap[2]} мин (осталось ${formatMinutesRemaining(gap[1] - effectiveNowMins)})`
-                            : gap[2] >= 25
-                              ? `Большая перемена · обед (${gap[2]} мин)`
-                              : `Перемена · ${gap[2]} мин`}
-                        </span>
-                        <span style={{ color: isGapNow ? c.pine : c.textSecondary }}>
-                          {formatMinutesToTime(gap[0])}–{formatMinutesToTime(gap[1])}
-                        </span>
-                      </div>
-                    )}
-                  </React.Fragment>
-                );
-              })}
+                    </li>
+                  );
+                })}
+              </ol>
+              <p className="mt-3 text-[13px] text-mute">Время звонков берётся с сайта kumgk.ru.</p>
             </div>
           )}
 
@@ -2694,525 +1671,223 @@ export default function App() {
           )}
         </main>
 
-        {/* Bottom Navigation */}
-        <nav
-          className="fixed bottom-0 left-0 right-0 z-20 border-t backdrop-blur-md"
-          style={{
-            backgroundColor: bgImage
-              ? isDark
-                ? 'rgba(23, 23, 22, 0.82)'
-                : 'rgba(247, 246, 242, 0.84)'
-              : c.bg,
-            borderColor: c.border,
-            paddingBottom: 'env(safe-area-inset-bottom)',
-          }}
-        >
-          <div className="mx-auto flex max-w-xl justify-around px-2 py-1.5">
-            {(
-              [
-                ['SCHEDULE', 'Главная', Calendar],
-                ['GROUPS', 'Группы', Users],
-                ['DIRECTORY', 'Поиск', Search],
-                ['BELLS', 'Звонки', Clock],
-              ] as const
-            ).map(([tab, label, Icon]) => {
-              const selected = activeTab === tab;
-              const tint = selected ? c.accent : c.textSecondary;
-              return (
-                <button
-                  key={tab}
-                  onClick={() => setActiveTab(tab)}
-                  className="flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1.5"
-                >
-                  <Icon className="h-5 w-5" style={{ color: tint }} />
-                  <span className="text-[11px] font-medium" style={{ color: tint }}>
-                    {label}
-                  </span>
-                </button>
-              );
-            })}
+        <nav className="fixed inset-x-0 bottom-0 z-30 px-3" style={{ paddingBottom: 'calc(0.6rem + env(safe-area-inset-bottom))' }}>
+          <div className="dock mx-auto flex max-w-md gap-1 p-1.5">
+            {([['SCHEDULE', 'Сегодня', Calendar], ['GROUPS', 'Группы', Users], ['DIRECTORY', 'Поиск', Search], ['BELLS', 'Звонки', Clock]] as const).map(([tab, label, Icon]) => (
+              <button key={tab} onClick={() => { setActiveTab(tab); window.scrollTo(0, 0); }} aria-current={activeTab === tab ? 'page' : undefined} className="dock-item">
+                <Icon className="h-5 w-5" />
+                <span>{label}</span>
+              </button>
+            ))}
           </div>
         </nav>
       </div>
 
-      {showTeacherLogin && (
-        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => setShowTeacherLogin(false)}>
-          <div className="w-full max-w-md rounded-t-2xl border p-5 sm:rounded-2xl" style={{ backgroundColor: c.bg, borderColor: c.border }} onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>Вход преподавателя</h2>
-                <p className="mt-1 text-xs" style={{ color: c.textSecondary }}>Выберите своё ФИО и введите личный код доступа.</p>
-              </div>
-              <button onClick={() => setShowTeacherLogin(false)} className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: c.surface }} aria-label="Закрыть"><X className="h-4 w-4" /></button>
+      {selectedDirEntry && (
+        <Sheet title={selectedDirEntry.name} subtitle={selectedDirEntry.isTeacher ? 'Преподаватель' : 'Аудитория'} onClose={() => setSelectedDirEntry(null)}>
+          <div className="divide-y divide-line">
+            {(schedule?.bells ?? []).map((bell) => {
+              const matches = selectedDirEntry.slots.filter((s) => s.pairNumber === bell.pairNumber);
+              return (
+                <div key={bell.pairNumber} className="flex gap-3 py-3">
+                  <div className="w-12 shrink-0 text-right tabular-nums">
+                    <div className="font-semibold">{bell.timeSpan.split('–')[0]}</div>
+                    <div className="text-xs text-mute">{formatPairCode(bell.pairNumber, bell.label).replace(/^0/, '')}{bell.pairNumber ? ' пара' : ''}</div>
+                  </div>
+                  {matches.length === 0 ? (
+                    <span className="text-sm text-mute">Свободно</span>
+                  ) : (
+                    <div className="flex-1 space-y-2">
+                      {matches.map((m, i) => (
+                        <div key={`${m.group}-${i}`} className="flex items-start gap-2">
+                          <div className="flex-1">
+                            <div className="text-[15px] font-medium leading-snug">{m.title}</div>
+                            <div className="text-[13px] text-mute">{(selectedDirEntry.isTeacher ? [m.room, m.building] : [m.building, ...m.teachers]).filter(Boolean).join(', ')}</div>
+                          </div>
+                          <button onClick={() => { openGroupFromTeacher(m.group); setSelectedDirEntry(null); }} className="chip">{m.group}</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </Sheet>
+      )}
+
+      {showSettings && (
+        <Sheet title="Настройки" onClose={() => setShowSettings(false)}>
+          <h3 className="mb-2 text-sm font-semibold">Цвет приложения</h3>
+          <div className="mb-3 grid grid-cols-3 gap-2">
+            {PALETTES.map((p) => (
+              <button key={p.id} onClick={() => setPalette(p.id)} className="swatch" aria-pressed={palette === p.id}>
+                <i style={{ background: `linear-gradient(90deg, ${p.colors.join(', ')})` }} />
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <div className="divide-y divide-line">
+            <SettingRow Icon={isDark ? Moon : Sun} title="Тёмная тема" onClick={() => setIsDark(!isDark)} value={isDark ? 'Вкл' : 'Выкл'} />
+            <SettingRow Icon={ImagePlus} title="Фон приложения" onClick={() => { setShowSettings(false); setShowBgSheet(true); }} value={bgImage ? 'Своё фото' : 'Обычный'} />
+            <SettingRow
+              Icon={notifyEnabled ? BellRing : notifySupported === 'denied' ? BellOff : Bell}
+              title="Уведомления об изменениях"
+              onClick={toggleNotifications}
+              value={notifyEnabled ? 'Вкл' : notifySupported === 'denied' ? 'Запрещены' : 'Выкл'}
+            />
+            {!isTeacherMode && activeGroup && (
+              <SettingRow Icon={BellRing} title="Сообщения преподавателей" onClick={subscribeToGroupPush} value={pushBusy ? 'Подключаем…' : pushSavedGroup === activeGroup ? 'Обновить' : 'Включить'} />
+            )}
+            {activeLessons.length > 0 && (
+              <SettingRow Icon={copiedKey === 'day_schedule' ? Check : Copy} title="Скопировать расписание дня" onClick={copyScheduleDay} value={copiedKey === 'day_schedule' ? 'Скопировано' : ''} />
+            )}
+            {isTeacherMode ? (
+              <SettingRow Icon={GraduationCap} title="Режим студента" onClick={() => { switchRole('STUDENT'); setShowSettings(false); }} />
+            ) : (
+              <SettingRow Icon={User} title={teacherSession ? 'Кабинет преподавателя' : 'Вход для преподавателя'} onClick={() => { setShowSettings(false); switchRole('TEACHER'); }} />
+            )}
+            {teacherSession && <SettingRow Icon={X} title="Выйти из кабинета" onClick={() => { void handleTeacherLogout(); setShowSettings(false); }} />}
+          </div>
+          {[noticeHint, pushFeedback].map((m, i) => m && <p key={i} className="mt-2 text-[13px] text-mute" role="status">{m}</p>)}
+          <div className="mt-3 flex justify-center"><PWAInstallButton colors={c} /></div>
+
+          <details className="mt-3 rounded-2xl bg-soft px-4 py-3" aria-label="Тест времени расписания">
+            <summary className="cursor-pointer text-sm font-semibold">Проверка времени</summary>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <input
+                type="time" aria-label="Выбрать тестовое время"
+                value={formatMinutesToTime(simMinutes ?? realNowMins)}
+                onChange={(event) => {
+                  const [h, m] = event.target.value.split(':').map(Number);
+                  if (Number.isFinite(h) && Number.isFinite(m)) setSimMinutes(h * 60 + m);
+                }}
+                className="min-h-10 rounded-xl border border-line bg-card px-3"
+              />
+              <button onClick={() => setSimMinutes(null)} className="chip" aria-pressed={!isSimulated}>Настоящее время</button>
+              {timePresets.slice(0, 4).map((p) => (
+                <button key={p.label} onClick={() => setSimMinutes(p.mins)} className="chip" aria-pressed={simMinutes === p.mins}>{p.label}</button>
+              ))}
             </div>
-            <label className="mt-4 block text-xs font-medium" htmlFor="teacher-account-select">Преподаватель</label>
-            <select id="teacher-account-select" value={teacherLoginName} onChange={(event) => setTeacherLoginName(event.target.value)} className="mt-1.5 w-full rounded-lg border px-3 py-3 text-sm outline-none" style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}>
-              {TEACHER_ACCOUNTS.map((name) => <option key={name} value={name}>{name}</option>)}
-            </select>
-            <label className="mt-3 block text-xs font-medium" htmlFor="teacher-personal-code">Персональный код</label>
-            <input id="teacher-personal-code" type="password" autoComplete="current-password" value={teacherCode} onChange={(event) => setTeacherCode(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void handleTeacherLogin(); }} maxLength={64} placeholder="Введите свой код" className="mt-1.5 w-full rounded-lg border px-3 py-3 text-sm outline-none" style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }} />
-            {teacherLoginError && <p className="mt-2 text-xs" style={{ color: c.accent }}>{teacherLoginError}</p>}
-            <button onClick={() => void handleTeacherLogin()} disabled={teacherLoginBusy || teacherCode.trim().length < 8} className="mt-4 w-full rounded-lg px-4 py-3 text-sm font-medium disabled:opacity-60" style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}>
-              {teacherLoginBusy ? 'Проверяем код…' : 'Войти в кабинет'}
+          </details>
+        </Sheet>
+      )}
+
+      {showGroupSheet && (
+        <Sheet title={pickerTab === 'TEACHER' ? 'Преподаватель' : 'Ваша группа'} onClose={() => setShowGroupSheet(false)} tall>
+          <div className="segmented">
+            <button onClick={() => { setPickerTab('STUDENT'); setSheetQuery(''); }} aria-pressed={pickerTab === 'STUDENT'}>Студент</button>
+            <button
+              onClick={() => {
+                if (!teacherSession) { setTeacherLoginError(''); setShowTeacherLogin(true); return; }
+                setPickerTab('TEACHER'); setSheetQuery(''); setSelectedTeacher(teacherSession.teacher);
+              }}
+              aria-pressed={pickerTab === 'TEACHER'}
+            >
+              {teacherSession ? 'Моё расписание' : 'Вход преподавателя'}
             </button>
           </div>
-        </div>
+
+          {pickerTab === 'STUDENT' ? (
+            <>
+              <label className="search mt-3">
+                <Search className="h-5 w-5 text-mute" />
+                <input value={sheetQuery} onChange={(e) => setSheetQuery(e.target.value)} maxLength={80} placeholder="Например, 2ОИС" aria-label="Найти группу" />
+              </label>
+              <div className="scroll-x mt-3 flex gap-2">
+                <button onClick={() => setSheetCourse(null)} className="chip" aria-pressed={sheetCourse === null}>Все курсы</button>
+                {courses.map((crs) => (
+                  <button key={crs} onClick={() => setSheetCourse(crs)} className="chip" aria-pressed={sheetCourse === crs}>{crs} курс</button>
+                ))}
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {filteredSheetGroups.map((g) => (
+                  <button
+                    key={g}
+                    onClick={() => { selectGroup(g); switchRole('STUDENT'); setShowGroupSheet(false); }}
+                    className="chip !px-1" aria-pressed={!isTeacherMode && g === activeGroup}
+                  >
+                    {g}
+                  </button>
+                ))}
+              </div>
+              {filteredSheetGroups.length === 0 && <p className="mt-3 text-sm text-mute">Группа не найдена.</p>}
+            </>
+          ) : (
+            filteredSheetTeachers.filter((t) => teacherSession && t.name === teacherSession.teacher).map((t) => (
+              <button key={t.id} onClick={() => { selectTeacherProfile(t.name); setShowGroupSheet(false); }} className="card mt-3 flex w-full items-center justify-between p-4 text-left">
+                <span className="font-semibold">{t.name}</span>
+                <ArrowRight className="h-4 w-4 text-mute" />
+              </button>
+            ))
+          )}
+        </Sheet>
+      )}
+
+      {showTeacherLogin && (
+        <Sheet title="Вход преподавателя" subtitle="Выберите своё ФИО и введите личный код" onClose={() => setShowTeacherLogin(false)}>
+          <label className="block text-sm font-medium" htmlFor="teacher-account-select">Преподаватель</label>
+          <select id="teacher-account-select" value={teacherLoginName} onChange={(e) => setTeacherLoginName(e.target.value)} className="field">
+            {TEACHER_ACCOUNTS.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+          <label className="mt-3 block text-sm font-medium" htmlFor="teacher-personal-code">Личный код</label>
+          <input id="teacher-personal-code" type="password" autoComplete="current-password" value={teacherCode} onChange={(e) => setTeacherCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void handleTeacherLogin(); }} maxLength={64} className="field" />
+          {teacherLoginError && <p className="mt-2 text-sm text-alert" role="alert">{teacherLoginError}</p>}
+          <button onClick={() => void handleTeacherLogin()} disabled={teacherLoginBusy || teacherCode.trim().length < 8} className="btn-primary mt-4 w-full">
+            {teacherLoginBusy ? 'Проверяем код…' : 'Войти в кабинет'}
+          </button>
+        </Sheet>
       )}
 
       {noticeTarget && (
-        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 sm:items-center sm:p-4" onClick={() => setNoticeTarget(null)}>
-          <div className="w-full max-w-md rounded-t-2xl border p-5 sm:rounded-2xl" style={{ backgroundColor: c.bg, borderColor: c.border }} onClick={(event) => event.stopPropagation()}>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>Сообщение группе {noticeTarget.group}</h2>
-                <p className="mt-1 text-xs" style={{ color: c.textSecondary }}>Пара {formatPairTitle(noticeTarget.pairNumber)} · отправка проверяется по расписанию.</p>
-              </div>
-              <button onClick={() => setNoticeTarget(null)} className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ backgroundColor: c.surface }} aria-label="Закрыть"><X className="h-4 w-4" /></button>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {[['Сегодня пары не будет', 'Сегодня пары не будет.'], ['Занятие переносится', 'Занятие переносится. О новой дате сообщу дополнительно.'], ['Начнём позже', 'Занятие начнётся позже. Пожалуйста, ожидайте уточнения.']].map(([label, value]) => (
-                <button key={label} onClick={() => setNoticeText(value)} className="rounded-lg border px-2.5 py-1.5 text-[11px] font-medium" style={{ backgroundColor: noticeText === value ? c.accentActiveBg : c.surface, color: noticeText === value ? c.accentActiveText : c.text, borderColor: c.border }}>{label}</button>
-              ))}
-            </div>
-            <textarea value={noticeText} onChange={(event) => setNoticeText(event.target.value)} maxLength={280} rows={4} placeholder="Напишите сообщение группе…" className="mt-3 w-full resize-none rounded-lg border px-3 py-2.5 text-sm outline-none" style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }} />
-            <div className="mt-1 text-right text-[11px]" style={{ color: c.textSecondary }}>{noticeText.length}/280</div>
-            {noticeFeedback && <p className="mt-2 text-xs" style={{ color: c.pine }}>{noticeFeedback}</p>}
-            <button onClick={() => void sendTeacherNotice()} disabled={noticeSending || noticeText.trim().length < 3} className="mt-3 w-full rounded-lg px-4 py-3 text-sm font-medium disabled:opacity-60" style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}>
-              {noticeSending ? 'Отправляем…' : 'Отправить уведомление'}
-            </button>
-            <p className="mt-2 text-[11px]" style={{ color: c.textSecondary }}>Получат только устройства, подписанные на уведомления этой группы.</p>
+        <Sheet title={`Сообщение группе ${noticeTarget.group}`} subtitle={formatPairTitle(noticeTarget.pairNumber)} onClose={() => setNoticeTarget(null)}>
+          <div className="flex flex-wrap gap-2">
+            {[['Пары не будет', 'Сегодня пары не будет.'], ['Переносится', 'Занятие переносится. О новой дате сообщу дополнительно.'], ['Начнём позже', 'Занятие начнётся позже. Пожалуйста, ожидайте уточнения.']].map(([label, value]) => (
+              <button key={label} onClick={() => setNoticeText(value)} className="chip" aria-pressed={noticeText === value}>{label}</button>
+            ))}
           </div>
-        </div>
+          <textarea value={noticeText} onChange={(e) => setNoticeText(e.target.value)} maxLength={280} rows={4} aria-label="Текст сообщения" className="field resize-none" />
+          <div className="mt-1 text-right text-xs text-mute">{noticeText.length}/280</div>
+          {noticeFeedback && <p className="mt-2 text-sm text-green" role="status">{noticeFeedback}</p>}
+          <button onClick={() => void sendTeacherNotice()} disabled={noticeSending || noticeText.trim().length < 3} className="btn-primary mt-3 w-full">
+            {noticeSending ? 'Отправляем…' : 'Отправить уведомление'}
+          </button>
+          <p className="mt-2 text-[13px] text-mute">Получат только устройства, подписанные на эту группу.</p>
+        </Sheet>
       )}
 
-      {/* Unified Student/Teacher Picker Modal */}
-      {showGroupSheet && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-center">
-          <div
-            className="flex max-h-[84vh] w-full max-w-lg flex-col rounded-t-2xl border sm:rounded-2xl"
-            style={{ backgroundColor: c.bg, borderColor: c.border }}
-          >
-            <div className="flex items-center justify-between px-5 pb-3 pt-4">
-              <div>
-                <h2 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                  {pickerTab === 'TEACHER' ? 'Выбор преподавателя' : 'Выбор учебной группы'}
-                </h2>
-                <p className="text-xs" style={{ color: c.textSecondary }}>
-                  {pickerTab === 'TEACHER'
-                    ? `${allTeachers.length} преподавателей в расписании`
-                    : `${allGroups.length} групп в расписании`}
-                </p>
-              </div>
-              <button
-                onClick={() => setShowGroupSheet(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-lg"
-                style={{ backgroundColor: c.surface }}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5 border-b px-5 pb-3" style={{ borderColor: c.border }}>
-              {/* Role Tabs */}
-              <div
-                className="grid grid-cols-2 overflow-hidden rounded-lg border"
-                style={{ backgroundColor: c.surface, borderColor: c.border }}
-              >
-                <button
-                  onClick={() => {
-                    setPickerTab('STUDENT');
-                    setSheetQuery('');
-                  }}
-                  className="py-2 text-xs font-medium transition-colors"
-                  style={{
-                    backgroundColor: pickerTab === 'STUDENT' ? c.primaryBtnBg : 'transparent',
-                    color: pickerTab === 'STUDENT' ? c.primaryBtnText : c.textSecondary,
-                  }}
-                >
-                  Студент · группы
-                </button>
-                <button
-                  onClick={() => {
-                    if (!teacherSession) {
-                      setTeacherLoginError('');
-                      setShowTeacherLogin(true);
-                      return;
-                    }
-                    setPickerTab('TEACHER');
-                    setSheetQuery('');
-                    setSelectedTeacher(teacherSession.teacher);
-                  }}
-                  className="py-2 text-xs font-medium transition-colors"
-                  style={{
-                    backgroundColor: pickerTab === 'TEACHER' && teacherSession ? c.accentActiveBg : 'transparent',
-                    color: pickerTab === 'TEACHER' && teacherSession ? c.accentActiveText : c.textSecondary,
-                  }}
-                >
-                  {teacherSession ? 'Моё расписание' : 'Вход преподавателя'}
-                </button>
-              </div>
-
-              <input
-                value={sheetQuery}
-                onChange={(e) => setSheetQuery(e.target.value)}
-                maxLength={80}
-                placeholder={
-                  pickerTab === 'TEACHER'
-                    ? 'Например, Иванова или Петров…'
-                    : 'Например, 1ТОР-25 или 2ОИС…'
-                }
-                className="w-full rounded-lg border px-3 py-2 text-base outline-none sm:text-sm"
-                style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}
-              />
-
-              {pickerTab === 'STUDENT' && courses.length > 0 && (
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-                  <button
-                    onClick={() => setSheetCourse(null)}
-                    className="shrink-0 rounded-lg border px-3 py-1 text-xs font-medium"
-                    style={{
-                      backgroundColor: sheetCourse === null ? c.primaryBtnBg : c.surface,
-                      color: sheetCourse === null ? c.primaryBtnText : c.text,
-                      borderColor: c.border,
-                    }}
-                  >
-                    Все
-                  </button>
-                  {courses.map((crs) => (
-                    <button
-                      key={crs}
-                      onClick={() => setSheetCourse(crs)}
-                      className="shrink-0 rounded-lg border px-3 py-1 text-xs font-medium"
-                      style={{
-                        backgroundColor: sheetCourse === crs ? c.primaryBtnBg : c.surface,
-                        color: sheetCourse === crs ? c.primaryBtnText : c.text,
-                        borderColor: c.border,
-                      }}
-                    >
-                      {crs} курс
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex-1 space-y-2 overflow-y-auto px-5 py-3">
-              {pickerTab === 'TEACHER' ? (
-                filteredSheetTeachers.filter((t) => teacherSession && t.name === teacherSession.teacher).map((t) => {
-                  const isSel = isTeacherMode && t.name === activeTeacher;
-                  const isFav = favoriteTeachers.includes(t.name);
-                  const pairCodes = [...new Set(t.slots.map((s) => formatPairCode(s.pairNumber, s.label)))];
-                  const grpCount = new Set(t.slots.map((s) => s.group)).size;
-                  return (
-                    <div
-                      key={t.id}
-                      onClick={() => {
-                        selectTeacherProfile(t.name);
-                        setShowGroupSheet(false);
-                      }}
-                      className="flex cursor-pointer items-center justify-between rounded-lg border px-3.5 py-2.5"
-                      style={{
-                        backgroundColor: c.surface,
-                        borderColor: isSel ? c.accent : c.border,
-                      }}
-                    >
-                      <div>
-                        <div className="flex items-center gap-1.5 text-sm font-medium">
-                          <span>{t.name}</span>
-                          {isSel && <Check className="h-4 w-4" style={{ color: c.accent }} />}
-                        </div>
-                        <div className="text-xs" style={{ color: c.textSecondary }}>
-                          Пары: {pairCodes.join(', ')} · {grpCount} групп
-                        </div>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFavoriteTeacher(t.name);
-                        }}
-                        className="p-1.5"
-                      >
-                        <Star
-                          className="h-4 w-4"
-                          style={{ color: isFav ? c.accent : c.textSecondary }}
-                          fill={isFav ? c.accent : 'none'}
-                        />
-                      </button>
-                    </div>
-                  );
-                })
-              ) : (
-                filteredSheetGroups.map((g) => {
-                  const activeCount = schedule?.groups[g]?.filter((s) => !s.isEmpty).length ?? 0;
-                  const isSel = !isTeacherMode && g === activeGroup;
-                  const isFav = favoriteGroups.includes(g);
-                  const crs = getCourseNumber(g, schedule?.dateIso ?? null);
-                  return (
-                    <div
-                      key={g}
-                      onClick={() => {
-                        selectGroup(g);
-                        switchRole('STUDENT');
-                        setShowGroupSheet(false);
-                      }}
-                      className="flex cursor-pointer items-center justify-between rounded-lg border px-3.5 py-2.5"
-                      style={{
-                        backgroundColor: c.surface,
-                        borderColor: isSel ? c.accent : c.border,
-                      }}
-                    >
-                      <div>
-                        <div className="flex items-center gap-1.5 text-sm font-medium">
-                          <span>{g}</span>
-                          {isSel && <Check className="h-4 w-4" style={{ color: c.accent }} />}
-                        </div>
-                        <div className="text-xs" style={{ color: c.textSecondary }}>
-                          {crs ? `${crs} курс · ` : ''}
-                          {activeCount} занятий
-                        </div>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleFavorite(g);
-                        }}
-                        className="p-1.5"
-                      >
-                        <Star
-                          className="h-4 w-4"
-                          style={{ color: isFav ? c.accent : c.textSecondary }}
-                          fill={isFav ? c.accent : 'none'}
-                        />
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Local Lesson Note Editor Modal */}
       {editingNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-          <div
-            className="w-full max-w-md rounded-2xl border p-5"
-            style={{ backgroundColor: c.bg, borderColor: c.border }}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-base font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                  Заметка к занятию
-                </h2>
-                <p className="mt-0.5 text-xs" style={{ color: c.textSecondary }}>
-                  {editingNote.title}
-                </p>
-              </div>
-              <button
-                onClick={() => setEditingNote(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg"
-                style={{ backgroundColor: c.surface }}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <textarea
-              value={editingNote.text}
-              onChange={(e) => setEditingNote({ ...editingNote, text: e.target.value })}
-              rows={3}
-              maxLength={500}
-              placeholder="Например: контрольная работа, принести макет…"
-              className="mt-3.5 w-full rounded-lg border p-3 text-base outline-none sm:text-sm"
-              style={{ backgroundColor: c.surface, borderColor: c.border, color: c.text }}
-            />
-
-            <div className="mt-3.5 flex items-center justify-end gap-2">
-              <button
-                onClick={() => {
-                  saveNote(editingNote.key, '');
-                  setEditingNote(null);
-                }}
-                className="rounded-lg border px-3 py-1.5 text-xs font-medium"
-                style={{ borderColor: c.border, color: c.textSecondary }}
-              >
-                Очистить
-              </button>
-              <button
-                onClick={() => {
-                  saveNote(editingNote.key, editingNote.text);
-                  setEditingNote(null);
-                }}
-                className="rounded-lg px-3.5 py-1.5 text-xs font-medium"
-                style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}
-              >
-                Сохранить
-              </button>
-            </div>
+        <Sheet title="Заметка к занятию" subtitle={editingNote.title} onClose={() => setEditingNote(null)}>
+          <textarea value={editingNote.text} onChange={(e) => setEditingNote({ ...editingNote, text: e.target.value })} rows={4} maxLength={500} placeholder="Контрольная работа, что принести…" aria-label="Текст заметки" className="field resize-none" />
+          <div className="mt-3 flex gap-2">
+            <button onClick={() => { saveNote(editingNote.key, ''); setEditingNote(null); }} className="chip">Очистить</button>
+            <button onClick={() => { saveNote(editingNote.key, editingNote.text); setEditingNote(null); }} className="btn-primary flex-1">Сохранить</button>
           </div>
-        </div>
+        </Sheet>
       )}
 
-      {/* Custom Background Photo Modal */}
       {showBgSheet && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
-          onClick={() => setShowBgSheet(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-t-2xl border p-5 sm:rounded-2xl"
-            style={{ backgroundColor: c.bg, borderColor: c.border }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                  Фон приложения
-                </h2>
-                <p className="mt-0.5 text-xs" style={{ color: c.textSecondary }}>
-                  Выберите своё фото с устройства и настройте читаемость расписания
-                </p>
-              </div>
-              <button
-                onClick={() => setShowBgSheet(false)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border"
-                style={{ backgroundColor: c.surface, borderColor: c.border }}
-                aria-label="Закрыть"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div
-              className="relative mt-4 h-36 w-full overflow-hidden rounded-xl border"
-              style={{ borderColor: c.border, backgroundColor: c.surfaceMuted }}
-            >
-              {bgImage ? (
-                <>
-                  <div
-                    className="absolute inset-0 bg-cover bg-center"
-                    style={{
-                      backgroundImage: `url(${bgImage})`,
-                      filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined,
-                      transform: 'scale(1.06)',
-                    }}
-                  />
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      backgroundColor: isDark
-                        ? `rgba(23, 23, 22, ${bgDim / 100})`
-                        : `rgba(247, 246, 242, ${bgDim / 100})`,
-                    }}
-                  />
-                  <div className="relative z-10 flex h-full items-center justify-center p-4">
-                    <div
-                      className="w-full max-w-[240px] rounded-lg border px-3.5 py-2.5"
-                      style={{
-                        backgroundColor: isDark ? 'rgba(31, 31, 29, 0.86)' : 'rgba(255, 255, 255, 0.88)',
-                        borderColor: c.border,
-                      }}
-                    >
-                      <div className="text-xs font-medium" style={{ color: c.accent }}>
-                        1 пара · 08:30–10:00
-                      </div>
-                      <div className="mt-0.5 text-sm font-medium" style={{ color: c.text }}>
-                        Пример карточки пары
-                      </div>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center">
-                  <ImagePlus className="h-6 w-6" style={{ color: c.textSecondary }} />
-                  <span className="text-xs" style={{ color: c.textSecondary }}>
-                    Сейчас используется стандартный фон темы
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <input
-              ref={bgInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                handleSelectBgFile(file);
-              }}
-            />
-
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                onClick={() => bgInputRef.current?.click()}
-                disabled={bgProcessing}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-60"
-                style={{ backgroundColor: c.primaryBtnBg, color: c.primaryBtnText }}
-              >
-                <Upload className="h-4 w-4" />
-                <span>{bgProcessing ? 'Обработка фото…' : bgImage ? 'Заменить фото' : 'Выбрать фото'}</span>
-              </button>
-
-              {bgImage && (
-                <button
-                  onClick={clearBackground}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium"
-                  style={{ backgroundColor: c.surface, borderColor: c.border, color: c.accent }}
-                >
-                  <Trash2 className="h-4 w-4" />
-                  <span>Сбросить</span>
-                </button>
-              )}
-            </div>
-
-            {bgError && (
-              <p className="mt-2.5 text-xs font-medium" style={{ color: c.accent }}>
-                {bgError}
-              </p>
-            )}
-
-            {bgImage && (
-              <div className="mt-4 space-y-3 border-t pt-3.5" style={{ borderColor: c.border }}>
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span style={{ color: c.textSoft }}>Вуаль (читаемость текста)</span>
-                    <span className="tabular-nums font-medium" style={{ color: c.text }}>
-                      {bgDim}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={15}
-                    max={92}
-                    value={bgDim}
-                    onChange={(e) => setBgDim(Number(e.target.value))}
-                    className="mt-1.5 w-full accent-[#783F46]"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span style={{ color: c.textSoft }}>Размытие фона</span>
-                    <span className="tabular-nums font-medium" style={{ color: c.text }}>
-                      {bgBlur} px
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={16}
-                    value={bgBlur}
-                    onChange={(e) => setBgBlur(Number(e.target.value))}
-                    className="mt-1.5 w-full accent-[#783F46]"
-                  />
-                </div>
-              </div>
-            )}
+        <Sheet title="Фон приложения" subtitle="Своё фото хранится только на этом устройстве" onClose={() => setShowBgSheet(false)}>
+          <input ref={bgInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden"
+            onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; handleSelectBgFile(file); }} />
+          <div className="flex gap-2">
+            <button onClick={() => bgInputRef.current?.click()} disabled={bgProcessing} className="btn-primary flex-1">
+              <Upload className="h-4 w-4" />{bgProcessing ? 'Обработка фото…' : bgImage ? 'Заменить фото' : 'Выбрать фото'}
+            </button>
+            {bgImage && <button onClick={clearBackground} className="chip"><Trash2 className="h-4 w-4" />Сбросить</button>}
           </div>
-        </div>
+          {bgError && <p className="mt-2 text-sm text-alert">{bgError}</p>}
+          {bgImage && (
+            <div className="mt-4 space-y-3 text-sm">
+              <label className="block">Затемнение или осветление: {bgDim}%
+                <input type="range" min={15} max={92} value={bgDim} onChange={(e) => setBgDim(Number(e.target.value))} className="mt-1 w-full" />
+              </label>
+              <label className="block">Размытие: {bgBlur} px
+                <input type="range" min={0} max={16} value={bgBlur} onChange={(e) => setBgBlur(Number(e.target.value))} className="mt-1 w-full" />
+              </label>
+            </div>
+          )}
+        </Sheet>
       )}
 
       <OfflineIndicator colors={c} hasCachedData={Boolean(schedule)} />
