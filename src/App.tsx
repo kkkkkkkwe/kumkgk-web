@@ -1947,6 +1947,23 @@ export default function App() {
                                     {slot.title}
                                   </h2>
 
+                                  {(isNow || isHalfBreak) && (
+                                    <div
+                                      className={`kgk-progress-track kgk-progress-card mt-3${theme === 'blue' ? ' kgk-progress-blue' : ''}`}
+                                      role="progressbar"
+                                      aria-label="Прогресс текущей пары"
+                                      aria-valuemin={0}
+                                      aria-valuemax={100}
+                                      aria-valuenow={liveStatus.progressPercent}
+                                      style={{ backgroundColor: isNow ? 'rgba(255,255,255,0.2)' : c.border }}
+                                    >
+                                      <div
+                                        className={`kgk-progress-fill${isHalfBreak ? ' is-break' : ''}`}
+                                        style={{ width: `${liveStatus.progressPercent}%` }}
+                                      />
+                                    </div>
+                                  )}
+
                                   {slotDiff && (
                                     <div
                                       className="mt-2 rounded-md border px-2.5 py-1.5 text-xs"
