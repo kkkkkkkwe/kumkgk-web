@@ -59,6 +59,7 @@ import { usePWAInstall } from './usePWAInstall';
 import { dispatchScheduleNotification, useScheduleNotifications } from './useScheduleNotifications';
 import { TEACHER_ACCOUNTS } from './teacherAccounts';
 import { SettingRow, Sheet } from './ui';
+import { PALETTES, readPalette } from './palettes';
 
 type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS' | 'CODE';
 type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
@@ -218,6 +219,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('SCHEDULE');
   const [showGroupSheet, setShowGroupSheet] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [palette, setPalette] = useState(readPalette);
   const [pickerTab, setPickerTab] = useState<UserRole>(userRole);
   const [editingNote, setEditingNote] = useState<{ key: string; title: string; text: string } | null>(null);
 
@@ -406,14 +408,16 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem('kgk_theme', isDark ? 'dark' : 'light');
-    const bg = isDark ? '#0a101c' : '#f0f5fb';
+    localStorage.setItem('kgk_palette', palette);
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    document.documentElement.dataset.palette = palette;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
     document.body.style.backgroundColor = bg;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
       themeMeta.setAttribute('content', bg);
     }
-  }, [isDark]);
+  }, [isDark, palette]);
 
   const switchRole = (role: UserRole) => {
     if (role === 'TEACHER') {
@@ -1027,7 +1031,7 @@ export default function App() {
           />
           <div
             className="absolute inset-0"
-            style={{ backgroundColor: isDark ? `rgba(10,16,28,${bgDim / 100})` : `rgba(240,245,251,${bgDim / 100})` }}
+            style={{ backgroundColor: isDark ? `rgba(10,14,20,${bgDim / 100})` : `rgba(244,246,249,${bgDim / 100})` }}
           />
         </div>
       )}
@@ -1714,6 +1718,15 @@ export default function App() {
 
       {showSettings && (
         <Sheet title="Настройки" onClose={() => setShowSettings(false)}>
+          <h3 className="mb-2 text-sm font-semibold">Цвет приложения</h3>
+          <div className="mb-3 grid grid-cols-3 gap-2">
+            {PALETTES.map((p) => (
+              <button key={p.id} onClick={() => setPalette(p.id)} className="swatch" aria-pressed={palette === p.id}>
+                <i style={{ background: `linear-gradient(90deg, ${p.colors.join(', ')})` }} />
+                {p.name}
+              </button>
+            ))}
+          </div>
           <div className="divide-y divide-line">
             <SettingRow Icon={isDark ? Moon : Sun} title="Тёмная тема" onClick={() => setIsDark(!isDark)} value={isDark ? 'Вкл' : 'Выкл'} />
             <SettingRow Icon={ImagePlus} title="Фон приложения" onClick={() => { setShowSettings(false); setShowBgSheet(true); }} value={bgImage ? 'Своё фото' : 'Обычный'} />
