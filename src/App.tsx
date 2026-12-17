@@ -186,7 +186,11 @@ export default function App() {
     (window.location.hostname.includes('ais-dev-') ||
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1');
-  const [isDark, setIsDark] = useState(() => localStorage.getItem('kgk_theme') === 'dark');
+  const [theme, setTheme] = useState<'light' | 'dark' | 'blue'>(() => {
+    const saved = localStorage.getItem('kgk_theme');
+    return saved === 'dark' || saved === 'blue' ? saved : 'light';
+  });
+  const isDark = theme === 'dark';
   const [schedule, setSchedule] = useState<ScheduleData | null>(() => readCachedSchedule('kgk_cached_schedule'));
   const [isCachedFallback, setIsCachedFallback] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -405,14 +409,15 @@ export default function App() {
   }, [selectedGroup]);
 
   useEffect(() => {
-    localStorage.setItem('kgk_theme', isDark ? 'dark' : 'light');
-    const bg = isDark ? '#171716' : '#F7F6F2';
+    localStorage.setItem('kgk_theme', theme);
+    document.documentElement.dataset.kgkTheme = theme;
+    const bg = theme === 'blue' ? '#07182B' : isDark ? '#171716' : '#F7F6F2';
     document.body.style.backgroundColor = bg;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
       themeMeta.setAttribute('content', bg);
     }
-  }, [isDark]);
+  }, [theme, isDark]);
 
   const switchRole = (role: UserRole) => {
     if (role === 'TEACHER') {
@@ -888,7 +893,25 @@ export default function App() {
 
   // Palette tokens matching Theme.kt
   const hasCustomBg = Boolean(bgImage);
-  const c = isDark
+  const c = theme === 'blue'
+    ? {
+        bg: '#07182B',
+        surface: hasCustomBg ? 'rgba(14, 39, 65, 0.88)' : '#102B49',
+        surfaceMuted: '#173A5D',
+        text: '#EAF6FF',
+        textSecondary: '#A7C5DF',
+        textSoft: '#C7DFF2',
+        accent: '#42B8F5',
+        accentActiveBg: '#17699D',
+        accentActiveText: '#FFFFFF',
+        pine: '#32C6BD',
+        border: hasCustomBg ? 'rgba(180, 220, 255, 0.18)' : '#244969',
+        borderSubtle: '#1D3B59',
+        dashedBorder: '#315675',
+        primaryBtnBg: '#DDF3FF',
+        primaryBtnText: '#09223A',
+      }
+    : isDark
     ? {
         bg: '#171716',
         surface: hasCustomBg ? 'rgba(31, 31, 29, 0.86)' : '#1F1F1D',
@@ -1347,12 +1370,14 @@ export default function App() {
                           />
                         </button>
                         <button
-                          onClick={() => setIsDark(!isDark)}
+                          onClick={() => setTheme(theme === 'light' ? 'dark' : theme === 'dark' ? 'blue' : 'light')}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border"
                           style={{ backgroundColor: c.surface, borderColor: c.border }}
-                          title="Тема"
+                          title="Сменить цветовую тему"
                         >
-                          {isDark ? (
+                          {theme === 'blue' ? (
+                            <span className="text-[10px] font-bold" style={{ color: c.accent }}>BLUE</span>
+                          ) : isDark ? (
                             <Sun className="h-4 w-4" style={{ color: c.text }} />
                           ) : (
                             <Moon className="h-4 w-4" style={{ color: c.text }} />
@@ -1603,13 +1628,18 @@ export default function App() {
                     </div>
 
                     {(liveStatus.kind === 'ACTIVE' || liveStatus.kind === 'BREAK') && (
-                      <div className="mt-3 h-0.5 w-full overflow-hidden" style={{ backgroundColor: c.border }}>
+                      <div
+                        className={`kgk-progress-track mt-3${theme === 'blue' ? ' kgk-progress-blue' : ''}`}
+                        role="progressbar"
+                        aria-label="Прогресс пары или перемены"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={liveStatus.progressPercent}
+                        style={{ backgroundColor: c.border }}
+                      >
                         <div
-                          className="h-full transition-all duration-300"
-                          style={{
-                            width: `${liveStatus.progressPercent}%`,
-                            backgroundColor: liveStatus.kind === 'ACTIVE' ? c.accent : c.pine,
-                          }}
+                          className={`kgk-progress-fill${liveStatus.kind === 'BREAK' ? ' is-break' : ''}`}
+                          style={{ width: `${liveStatus.progressPercent}%` }}
                         />
                       </div>
                     )}
