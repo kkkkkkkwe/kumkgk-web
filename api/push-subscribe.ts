@@ -1,16 +1,13 @@
-import { getPublicBaseUrl, getHeader, isSameOrigin, type RequestLike } from '../server/teacherAuth.js';
-import { supabaseFetch } from '../server/supabase.js';
+import { clientIp, consumeLocalLimit, isSameOrigin, readBody, type RequestLike } from '../server/requestSecurity.js';
+import { normalizeGroupName } from '../server/teacherAuth.js';
+import { consumeLimit, supabaseFetch } from '../server/supabase.js';
+import { validateSubscription, validGroup } from '../server/pushSecurity.js';
+import { getSchedule } from '../server/scheduleService.js';
 
 interface ResponseLike {
   setHeader: (name: string, value: string) => void;
   status: (code: number) => { json: (data: unknown) => void };
 }
-
-function readBody(body: unknown): Record<string, unknown> {
-  if (typeof body === 'string') { try { body = JSON.parse(body); } catch { return {}; } }
-  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-}
-
 export default async function handler(req: RequestLike, res: ResponseLike) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   if ((req.method || '').toUpperCase() !== 'POST') {
@@ -22,46 +19,41 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
     res.status(403).json({ error: 'Запрос с другого сайта запрещён.' });
     return;
   }
-
   const body = readBody(req.body);
-  const groupInput = typeof body.group === 'string' ? body.group.trim() : '';
-  const subscription = body.subscription;
-  if (!groupInput || groupInput.length > 60 || !/^[\p{L}\p{N}\s._-]+$/u.test(groupInput)) {
-    res.status(400).json({ error: 'Выберите корректную учебную группу.' });
+  const groupInput = typeof body?.group === 'string' ? body.group.trim() : '';
+  const subscription = validateSubscription(body?.subscription);
+  if (!validGroup(groupInput) || !subscription) {
+    res.status(400).json({ error: 'Проверьте группу и поддержку push-уведомлений браузером.' });
     return;
   }
-  if (!subscription || typeof subscription !== 'object' || Array.isArray(subscription)) {
-    res.status(400).json({ error: 'Подписка браузера не получена.' });
+  if (!consumeLocalLimit('subscribe-local:' + clientIp(req), 60, 60)) {
+    res.setHeader('Retry-After', '60');
+    res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
     return;
   }
-  const sub = subscription as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
-  if (typeof sub.endpoint !== 'string' || !sub.endpoint.startsWith('https://') || typeof sub.keys?.p256dh !== 'string' || typeof sub.keys?.auth !== 'string') {
-    res.status(400).json({ error: 'Подписка браузера имеет неверный формат.' });
-    return;
-  }
-
   try {
-    const base = getPublicBaseUrl(req);
-    const scheduleResponse = await fetch(`${base}/api/schedule`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-    if (!scheduleResponse.ok) throw new Error('Не удалось проверить актуальный список групп.');
-    const schedule = await scheduleResponse.json() as { groups?: Record<string, unknown> };
-    const group = Object.keys(schedule.groups || {}).find((name) => name.replace(/\s+/g, '').toLocaleUpperCase('ru') === groupInput.replace(/\s+/g, '').toLocaleUpperCase('ru'));
-    if (!group) {
+    if (!await consumeLimit('subscribe-ip:' + clientIp(req), 30, 600) ||
+        !await consumeLimit('subscribe-endpoint:' + subscription.endpoint, 10, 600)) {
+      res.setHeader('Retry-After', '600');
+      res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
+      return;
+    }
+    const schedule = await getSchedule();
+    const group = Object.keys(schedule.groups || {}).find(name => normalizeGroupName(name) === normalizeGroupName(groupInput));
+    if (!group || !validGroup(group)) {
       res.status(400).json({ error: 'Такой группы нет в текущем расписании.' });
       return;
     }
-
-    const saved = await supabaseFetch('kgk_push_subscriptions?on_conflict=endpoint', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({ endpoint: sub.endpoint, group_name: group, subscription: sub, updated_at: new Date().toISOString() }),
+    const response = await supabaseFetch('rpc/kgk_save_subscription', {
+      method: 'POST', body: JSON.stringify({ p_endpoint: subscription.endpoint, p_group: group, p_subscription: subscription }),
     });
-    if (!saved.ok) {
-      const details = await saved.text();
-      throw new Error(`Не удалось сохранить подписку (${saved.status}): ${details.slice(0, 240)}`);
+    if (!response.ok) throw new Error('Storage unavailable');
+    if (await response.json() !== true) {
+      res.status(409).json({ error: 'Не удалось сохранить подписку. Попробуйте создать новую подписку в браузере.' });
+      return;
     }
     res.status(200).json({ success: true, group });
-  } catch (error) {
-    res.status(503).json({ error: error instanceof Error ? error.message : 'Не удалось включить уведомления.' });
+  } catch {
+    res.status(503).json({ error: 'Не удалось включить уведомления. Попробуйте позже.' });
   }
 }

@@ -68,7 +68,7 @@ function normGroup(s: string) {
   return s.replace(/\s+/g, '').toUpperCase();
 }
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const raw = atob(base64);
@@ -466,13 +466,18 @@ export default function App() {
 
   const handleTeacherLogout = async () => {
     try {
-      await fetch('/api/teacher-auth', {
+      const response = await fetch('/api/teacher-auth', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'logout' }),
       });
-    } finally {
+      if (!response.ok) throw new Error('logout');
+    } catch {
+      window.alert('Не удалось завершить сессию. Проверьте подключение и повторите выход.');
+      return;
+    }
+    {
       setTeacherSession(null);
       setUserRole('STUDENT');
       setSelectedTeacher(null);

@@ -1,27 +1,16 @@
 import webpush from 'web-push';
-import {
-  getTeacherSession,
-  isSameOrigin,
-  normalizeGroupName,
-  normalizeTeacherName,
-  type RequestLike,
-} from '../server/teacherAuth.js';
-import { supabaseFetch } from '../server/supabase.js';
+import { getTeacherSession, normalizeGroupName, normalizeTeacherName } from '../server/teacherAuth.js';
+import { clientIp, consumeLocalLimit, isSameOrigin, readBody, type RequestLike } from '../server/requestSecurity.js';
+import { consumeLimit, equalFilter, filteredPath, supabaseFetch } from '../server/supabase.js';
+import { validateSubscription, validGroup } from '../server/pushSecurity.js';
+import { getSchedule } from '../server/scheduleService.js';
 
 interface ResponseLike {
   setHeader: (name: string, value: string) => void;
   status: (code: number) => { json: (data: unknown) => void };
 }
 interface LessonSlot { pairNumber?: number; isEmpty?: boolean; teachers?: string[]; }
-interface StoredPushSubscription { endpoint: string; expirationTime?: number | null; keys: { p256dh: string; auth: string } }
-
-// Use the stable production URL that is also opened by students and teachers.
-const SCHEDULE_API_URL = 'https://kumkgk-web.vercel.app/api/schedule';
-
-function readBody(body: unknown): Record<string, unknown> {
-  if (typeof body === 'string') { try { body = JSON.parse(body); } catch { return {}; } }
-  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-}
+interface Row { endpoint: string; updated_at: string; subscription: unknown; }
 
 export default async function handler(req: RequestLike, res: ResponseLike) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -34,98 +23,84 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
     res.status(403).json({ error: 'Запрос с другого сайта запрещён.' });
     return;
   }
-  const session = getTeacherSession(req);
-  if (!session) {
-    res.status(401).json({ error: 'Сессия преподавателя закончилась. Войдите по персональному коду заново.' });
+  if (!consumeLocalLimit('announcement-local:' + clientIp(req), 60, 60)) {
+    res.setHeader('Retry-After', '60');
+    res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
     return;
   }
-
-  const body = readBody(req.body);
-  const groupInput = typeof body.group === 'string' ? body.group.trim() : '';
-  const message = typeof body.message === 'string' ? body.message.trim() : '';
-  const pairNumber = body.pairNumber;
-  if (!groupInput || groupInput.length > 60 || !Number.isInteger(pairNumber) || (pairNumber as number) < 0 || (pairNumber as number) > 20) {
-    res.status(400).json({ error: 'Выберите группу и пару из своего расписания.' });
-    return;
-  }
-  if (message.length < 3 || message.length > 280) {
-    res.status(400).json({ error: 'Сообщение должно содержать от 3 до 280 символов.' });
-    return;
-  }
-
   try {
-    const scheduleResponse = await fetch(SCHEDULE_API_URL, {
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      redirect: 'follow',
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!scheduleResponse.ok) {
-      const details = (await scheduleResponse.text()).replace(/\s+/g, ' ').slice(0, 180);
-      throw new Error(`Не удалось проверить расписание (HTTP ${scheduleResponse.status}). ${details}`);
-    }
-    const schedule = await scheduleResponse.json() as { groups?: Record<string, LessonSlot[]> };
-    if (!schedule || !schedule.groups || typeof schedule.groups !== 'object') {
-      throw new Error('Сервис расписания вернул данные в неожиданном формате.');
-    }
-    const group = Object.keys(schedule.groups).find((name) => normalizeGroupName(name) === normalizeGroupName(groupInput));
-    if (!group) {
-      res.status(403).json({ error: 'Группа не найдена в текущем расписании.' });
+    const session = await getTeacherSession(req);
+    if (!session) {
+      res.status(401).json({ error: 'Сессия преподавателя закончилась. Войдите заново.' });
       return;
     }
-    const lesson = (schedule.groups[group] || []).find((slot) =>
-      slot.pairNumber === pairNumber && !slot.isEmpty && Array.isArray(slot.teachers) &&
-      slot.teachers.some((name) => normalizeTeacherName(name) === normalizeTeacherName(session.teacher)),
+    const body = readBody(req.body);
+    const groupInput = typeof body?.group === 'string' ? body.group.trim() : '';
+    const message = typeof body?.message === 'string' ? body.message.trim() : '';
+    const pair = body?.pairNumber;
+    if (!validGroup(groupInput) || typeof pair !== 'number' || !Number.isInteger(pair) || pair < 0 || pair > 20 || message.length < 3 || message.length > 280) {
+      res.status(400).json({ error: 'Выберите группу и пару, введите сообщение от 3 до 280 символов.' });
+      return;
+    }
+    if (!await consumeLimit('announcement:' + session.teacher, 15, 600)) {
+      res.setHeader('Retry-After', '600');
+      res.status(429).json({ error: 'Слишком много сообщений. Попробуйте позже.' });
+      return;
+    }
+    const schedule = await getSchedule() as { groups: Record<string, LessonSlot[]> };
+    const group = Object.keys(schedule.groups).find(name => normalizeGroupName(name) === normalizeGroupName(groupInput));
+    const lesson = group && schedule.groups[group].find(slot =>
+      slot.pairNumber === pair && !slot.isEmpty && slot.teachers?.some(name => normalizeTeacherName(name) === normalizeTeacherName(session.teacher)),
     );
-    if (!lesson) {
-      res.status(403).json({ error: 'Отправка запрещена: у вас нет этой пары с выбранной группой в актуальном расписании.' });
+    if (!group || !validGroup(group) || !lesson) {
+      res.status(403).json({ error: 'У вас нет такой пары с выбранной группой в актуальном расписании.' });
       return;
     }
-
-    const publicKey = process.env.VAPID_PUBLIC_KEY || '';
-    const privateKey = process.env.VAPID_PRIVATE_KEY || '';
-    const subject = process.env.VAPID_SUBJECT || '';
-    if (!publicKey || !privateKey || !subject) {
-      res.status(503).json({ error: 'Push-сервис не настроен: добавьте VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY и VAPID_SUBJECT в Vercel.' });
+    if (!await consumeLimit('announcement-group:' + session.teacher + ':' + group, 3, 300)) {
+      res.setHeader('Retry-After', '300');
+      res.status(429).json({ error: 'Слишком много сообщений для группы. Попробуйте позже.' });
       return;
     }
-    webpush.setVapidDetails(subject, publicKey, privateKey);
-
-    const query = `kgk_push_subscriptions?select=endpoint,subscription&group_name=eq.${encodeURIComponent(group)}`;
-    const subscriptionsResponse = await supabaseFetch(query, { method: 'GET' });
-    if (!subscriptionsResponse.ok) throw new Error(`Не удалось получить подписки группы (${subscriptionsResponse.status}).`);
-    const subscriptions = await subscriptionsResponse.json() as Array<{ endpoint: string; subscription: StoredPushSubscription }>;
-
-    if (!subscriptions.length) {
-      res.status(200).json({ success: true, sent: 0, message: `Сообщение подготовлено, но пока никто из группы ${group} не включил push-уведомления.` });
-      return;
-    }
-
+    const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
+    if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || !VAPID_SUBJECT) throw new Error('Push unavailable');
+    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+    const response = await supabaseFetch(filteredPath('kgk_push_subscriptions', {
+      select: 'endpoint,subscription,updated_at', group_name: equalFilter(group), limit: '300', order: 'updated_at.desc',
+    }));
+    if (!response.ok) throw new Error('Storage unavailable');
+    const subscriptions = await response.json() as Row[];
     const payload = JSON.stringify({
-      title: `Сообщение от ${session.teacher}`,
-      body: message,
-      url: `/?group=${encodeURIComponent(group)}`,
-      tag: `kgk-teacher-${normalizeGroupName(group)}-${String(pairNumber)}`,
+      title: `Сообщение от ${session.teacher}`, body: message,
+      url: `/?group=${encodeURIComponent(group)}`, tag: `kgk-teacher-${normalizeGroupName(group)}-${pair}`,
     });
-    let sent = 0;
-    let expired = 0;
-    let failed = 0;
-    await Promise.all(subscriptions.map(async (row) => {
+    let sent = 0, expired = 0, failed = 0;
+    async function send(row: Row) {
+      // Validate historical rows too; the database might contain subscriptions from older releases.
+      const sub = validateSubscription(row.subscription);
+      if (!sub || sub.endpoint !== row.endpoint) { failed++; return; }
       try {
-        await webpush.sendNotification(row.subscription, payload, { TTL: 60 * 60 * 12 });
-        sent += 1;
+        await webpush.sendNotification(sub, payload, { TTL: 12 * 60 * 60, timeout: 5000 });
+        sent++;
       } catch (error) {
         const statusCode = (error as { statusCode?: number }).statusCode;
         if (statusCode === 404 || statusCode === 410) {
-          expired += 1;
-          await supabaseFetch(`kgk_push_subscriptions?endpoint=eq.${encodeURIComponent(row.endpoint)}`, { method: 'DELETE' });
-        } else {
-          failed += 1;
-        }
+          expired++;
+          try {
+            await supabaseFetch(filteredPath('kgk_push_subscriptions', {
+              endpoint: equalFilter(row.endpoint), updated_at: equalFilter(row.updated_at),
+            }), { method: 'DELETE' });
+          } catch { /* Delivery result is still valid. */ }
+        } else failed++;
       }
-    }));
-    res.status(200).json({ success: true, sent, expired, failed, message: sent > 0 ? `Уведомление отправлено в группу ${group}: доставлено на ${sent} устройств${failed ? `, не удалось отправить на ${failed}.` : '.'}` : `У группы ${group} пока нет активных получателей.` });
-  } catch (error) {
-    res.status(503).json({ error: error instanceof Error ? error.message : 'Не удалось отправить уведомление.' });
+    }
+    // Bound the number of simultaneous outgoing requests.
+    for (let i = 0; i < subscriptions.length; i += 30) {
+      await Promise.all(subscriptions.slice(i, i + 30).map(send));
+    }
+    res.status(200).json({ success: true, sent, expired, failed, message: sent
+      ? `Push-сервис принял сообщение для ${sent} устройств группы ${group}.${failed ? ` Ошибок отправки: ${failed}.` : ''}`
+      : 'Нет активных получателей или отправка не удалась.' });
+  } catch {
+    res.status(503).json({ error: 'Не удалось отправить уведомление. Попробуйте позже.' });
   }
 }

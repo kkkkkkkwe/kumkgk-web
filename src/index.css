@@ -37,7 +37,7 @@
 :root[data-theme="dark"] [data-photo] { --card: color-mix(in srgb, #131c2d 88%, transparent); }
 
 /* Selectable palettes. Blue matches the college banner and is the default. */
-:root[data-palette="blue"] { --bg: #eaf0f6; --soft: #d9e3ed; --line: #c8d5e2; --green: #0a62b5; --green-soft: #dfebf5; --on-green: #ffffff; --hero: #16294a; --w1: #05438f; --w2: #0a6cc2; --w3: #35c3f3; --g1: #1f7ae0; --g2: #35c3f3; --g3: #a8ecff; --header: color-mix(in srgb, #eaf0f6 90%, transparent); }
+:root[data-palette="blue"] { --bg: #f4f7fc; --soft: #d9e3ed; --line: #c8d5e2; --green: #0a62b5; --green-soft: #dfebf5; --on-green: #ffffff; --hero: #16294a; --w1: #05438f; --w2: #0a6cc2; --w3: #35c3f3; --g1: #1f7ae0; --g2: #35c3f3; --g3: #a8ecff; --header: color-mix(in srgb, #f4f7fc 90%, transparent); }
 :root[data-theme="dark"][data-palette="blue"] { --bg: #0c131b; --card: #17222f; --soft: #213043; --line: #2c3d51; --green: #4fb4f5; --green-soft: #1e374e; --on-green: #07101a; --hero: #162541; --header: color-mix(in srgb, #0c131b 90%, transparent); }
 :root[data-palette="turquoise"] { --bg: #eaf0f3; --soft: #d9e4e8; --line: #c6d6dc; --green: #00707a; --green-soft: #deecee; --on-green: #ffffff; --hero: #0e3138; --w1: #04606e; --w2: #0b8f98; --w3: #4fe0d6; --g1: #0fa3b1; --g2: #3ee6c4; --g3: #b8fff0; --header: color-mix(in srgb, #eaf0f3 90%, transparent); }
 :root[data-theme="dark"][data-palette="turquoise"] { --bg: #0b141a; --card: #16232e; --soft: #203340; --line: #2a404e; --green: #3fd5d0; --green-soft: #1b3e46; --on-green: #07101a; --hero: #102b34; --header: color-mix(in srgb, #0b141a 90%, transparent); }
@@ -104,16 +104,36 @@
   .scroll-x { overflow-x: auto; scrollbar-width: none; }
   .scroll-x::-webkit-scrollbar { display: none; }
 
-  .hero { position: relative; overflow: hidden; border-radius: 28px; padding: 20px; background: var(--hero); color: #f4f8ff; }
-  /* Three nested bands, after the chevrons on the banner. */
-  .hero-wedge { position: absolute; top: 0; right: 0; width: 190px; height: 150px; background: var(--w1); clip-path: polygon(0 0, 100% 0, 100% 100%); }
-  .hero-wedge::before, .hero-wedge::after { content: ""; position: absolute; inset: 0; clip-path: polygon(14% 0, 100% 0, 100% 86%); background: var(--w2); }
-  .hero-wedge::after { clip-path: polygon(28% 0, 100% 0, 100% 72%); background: var(--w3); }
-  .hero-clock { position: relative; color: #0b1a33; font-weight: 700; font-size: 17px; }
-  .hero-mute { color: #b3c4e0; }
+  .app-header .icon-btn { background: var(--card); border: 1px solid var(--line); }
+  .hero {
+    position: relative; overflow: hidden; border-radius: 24px; padding: clamp(16px,5vw,24px);
+    color: white; background: radial-gradient(ellipse at 108% 0%, var(--w2), transparent 68%),
+      linear-gradient(120deg, var(--hero) 25%, var(--w1));
+    box-shadow: 0 10px 24px -12px var(--w1);
+  }
+  .orbits { position: absolute; width: 310px; top: -55px; right: -85px; fill: none; stroke: var(--g3); opacity: .31; pointer-events: none; }
+  .hero-clock { border-radius: 12px; padding: 5px 11px; background: #05142e66; border: 1px solid #ffffff38; font-weight: 650; }
+  .hero-time { font-size: clamp(28px, 8.6vw, 46px); overflow-wrap: anywhere; }
+  .hero-mute { color: #e2ecff; }
+  .hero-subject { border-top: 1px solid #ffffff38; padding-top: 14px; overflow-wrap: anywhere; }
+  .timeline { padding-top: 6px; }
+  .timeline article { box-shadow: 0 4px 14px -9px #0e254942; border-color: color-mix(in srgb,var(--line) 55%,transparent); }
+  .timeline article.card-now { border: 1px solid var(--green); box-shadow: inset 4px 0 var(--green); }
+  .timeline article h2 { letter-spacing: -.015em; overflow-wrap: anywhere; }
+  .break-label { padding-left: 14px; border-left: 2px dotted var(--line); margin-inline-start: 78px; }
+  .room-tag { font-weight: 600; }
+  @media (max-width: 380px) {
+    .app-header > div { gap: 6px; }
+    .app-header .font-display { font-size: 14px; }
+    .app-header img { height: 34px; }
+  }
+  @media (hover:hover) {
+    .icon-btn:hover, .dock-item:not([aria-current]):hover { background: var(--soft); }
+    .link-btn:hover { color: var(--green); }
+  }
   .hero-room { flex-shrink: 0; max-width: 42%; padding: 8px 14px; border-radius: 14px; background: #ffffff; color: #14223c; text-align: center; overflow-wrap: anywhere; }
   /* One continuous bar for the whole day. The gradient slides by exactly one period, so the loop has no seam. */
-  .daybar { display: block; height: 22px; overflow: hidden; border-radius: 999px; background: rgb(255 255 255 / 0.15); }
+  .daybar { display: block; height: 7px; overflow: hidden; border-radius: 999px; background: rgb(255 255 255 / 0.15); }
   .daybar-fill { position: relative; display: block; height: 100%; overflow: hidden; transition: clip-path 0.8s ease; }
   .daybar-fill::before {
     content: ""; position: absolute; top: 0; bottom: 0; left: -280px; right: 0;
@@ -128,7 +148,7 @@
   @media (min-width: 640px) { .sheet { border-radius: 26px; } }
   .dock { border-radius: 22px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 8px 28px rgb(0 0 0 / 0.14); }
   .dock-item { display: flex; flex: 1; min-height: 50px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 17px; font-size: 12px; font-weight: 500; color: var(--mute); }
-  .dock-item[aria-current="page"] { background: var(--green); color: var(--on-green); }
+  .dock-item[aria-current="page"] { background: var(--green-soft); color: var(--green); font-weight: 700; }
 }
 
 @keyframes flow { to { transform: translateX(280px); } }

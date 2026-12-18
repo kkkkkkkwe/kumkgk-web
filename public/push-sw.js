@@ -7,6 +7,7 @@ self.addEventListener('push', (event) => {
     payload = { body: event.data ? event.data.text() : '' };
   }
 
+  if (!payload || typeof payload !== 'object') payload = {};
   const title = typeof payload.title === 'string' ? payload.title : 'Сообщение КГК';
   const options = {
     body: typeof payload.body === 'string' ? payload.body : 'У вас новое сообщение.',
@@ -21,7 +22,11 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const destination = event.notification?.data?.url || '/';
+  let destination = '/';
+  try {
+    const url = new URL(event.notification?.data?.url || '/', self.location.origin);
+    if (url.origin === self.location.origin && url.protocol === self.location.protocol) destination = url.href;
+  } catch { /* Stay on the application. */ }
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {

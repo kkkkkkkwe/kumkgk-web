@@ -11,8 +11,6 @@ import {
   Clock,
   Coffee,
   Copy,
-  Download,
-  FileCode2,
   GraduationCap,
   ImagePlus,
   MapPin,
@@ -55,20 +53,19 @@ import {
 } from './scheduleHelpers';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 import { useCustomBackground } from './useCustomBackground';
-import { usePWAInstall } from './usePWAInstall';
 import { dispatchScheduleNotification, useScheduleNotifications } from './useScheduleNotifications';
 import { TEACHER_ACCOUNTS } from './teacherAccounts';
 import { SettingRow, Sheet } from './ui';
 import { PALETTES, readPalette } from './palettes';
 
-type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS' | 'CODE';
+type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS';
 type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
 
 function normGroup(s: string) {
   return s.replace(/\s+/g, '').toUpperCase();
 }
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
   const raw = atob(base64);
@@ -179,13 +176,6 @@ function writeDiffStore(store: Record<string, DiffSnapshotRecord>) {
 }
 
 export default function App() {
-  const { isInstalled, isIOS } = usePWAInstall();
-  const isDevPreview =
-    import.meta.env.DEV &&
-    typeof window !== 'undefined' &&
-    (window.location.hostname.includes('ais-dev-') ||
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1');
   const [isDark, setIsDark] = useState(() => localStorage.getItem('kgk_theme') === 'dark');
   const [schedule, setSchedule] = useState<ScheduleData | null>(() => readCachedSchedule('kgk_cached_schedule'));
   const [isCachedFallback, setIsCachedFallback] = useState(false);
@@ -239,19 +229,7 @@ export default function App() {
   const [simMinutes, setSimMinutes] = useState<number | null>(null);
   const [nowDate, setNowDate] = useState(() => new Date());
 
-  // Android Kotlin files viewer state
-  const [androidFiles, setAndroidFiles] = useState<Record<string, string>>({});
-  const [activeKtFile, setActiveKtFile] = useState<
-    | 'Parser.kt'
-    | 'Screens.kt'
-    | 'MainActivity.kt'
-    | 'ScheduleWidgetProvider.kt'
-    | 'ScheduleCheckJobService.kt'
-    | 'Theme.kt'
-  >('Parser.kt');
   const [copiedKey, setCopiedKey] = useState('');
-  const [downloadingZip, setDownloadingZip] = useState<'' | 'android' | 'web'>('');
-  const [readyZip, setReadyZip] = useState<{ url: string; kb: number; filename: string } | null>(null);
 
   // Schedule diff & notifications state
   const [diffStore, setDiffStore] = useState<Record<string, DiffSnapshotRecord>>(() => readDiffStore());
@@ -365,15 +343,7 @@ export default function App() {
 
   useEffect(() => {
     loadSchedule(false);
-    if (isDevPreview) {
-      fetch('/api/android-files')
-        .then((r) => r.json())
-        .then((d) => {
-          if (d?.files) setAndroidFiles(d.files);
-        })
-        .catch(() => {});
-    }
-  }, [isDevPreview, loadSchedule]);
+  }, [loadSchedule]);
 
   useEffect(() => {
     const id = setInterval(() => setNowDate(new Date()), 5000);
@@ -468,13 +438,18 @@ export default function App() {
 
   const handleTeacherLogout = async () => {
     try {
-      await fetch('/api/teacher-auth', {
+      const response = await fetch('/api/teacher-auth', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'logout' }),
       });
-    } finally {
+      if (!response.ok) throw new Error('logout');
+    } catch {
+      window.alert('Не удалось завершить сессию. Проверьте подключение и повторите выход.');
+      return;
+    }
+    {
       setTeacherSession(null);
       setUserRole('STUDENT');
       setSelectedTeacher(null);
@@ -611,45 +586,6 @@ export default function App() {
     navigator.clipboard.writeText(text).catch(() => {});
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(''), 1800);
-  };
-
-  const downloadZipArchive = async (
-    endpoint: '/api/project-zip-b64' | '/api/web-zip-b64',
-    filename: string,
-    kind: 'android' | 'web',
-  ) => {
-    if (downloadingZip) return;
-    setDownloadingZip(kind);
-    try {
-      const res = await fetch(endpoint);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (!data?.base64) throw new Error('Пустой ответ сервера');
-      const bin = atob(data.base64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) {
-        bytes[i] = bin.charCodeAt(i);
-      }
-      if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
-        throw new Error('Получен некорректный ZIP-файл');
-      }
-      const blob = new Blob([bytes], { type: 'application/zip' });
-      const url = URL.createObjectURL(blob);
-      if (readyZip?.url) URL.revokeObjectURL(readyZip.url);
-      setReadyZip({ url, kb: Math.round(bytes.length / 1024), filename });
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setCopiedKey(`zip_${kind}_ok`);
-      setTimeout(() => setCopiedKey(''), 4000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : `Не удалось скачать ${filename}`);
-    } finally {
-      setDownloadingZip('');
-    }
   };
 
   const allGroups = useMemo(() => (schedule ? Object.keys(schedule.groups) : []), [schedule]);
@@ -1036,109 +972,16 @@ export default function App() {
         </div>
       )}
 
-      {/* Top Export & Simulator Ribbon (shown only in AI Studio desktop preview) */}
-      {isDevPreview && !isInstalled && !isIOS && (
-        <div
-          className="relative z-20 border-b px-4 py-2.5"
-          style={{ backgroundColor: c.surfaceMuted, borderColor: c.border }}
-        >
-          <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => downloadZipArchive('/api/web-zip-b64', 'web-vercel.zip', 'web')}
-              disabled={Boolean(downloadingZip)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-60"
-              style={{ backgroundColor: c.pine, color: '#FFFFFF' }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              {downloadingZip === 'web'
-                ? 'Подготовка сайта…'
-                : copiedKey === 'zip_web_ok' && readyZip?.filename === 'web-vercel.zip'
-                  ? `Сайт скачан (${readyZip.kb} КБ)`
-                  : 'Скачать сайт (web-vercel.zip)'}
-            </button>
-            <button
-              onClick={() => downloadZipArchive('/api/project-zip-b64', 'project.zip', 'android')}
-              disabled={Boolean(downloadingZip)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-60"
-              style={{ backgroundColor: c.accentActiveBg, color: c.accentActiveText }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              {downloadingZip === 'android'
-                ? 'Подготовка zip…'
-                : copiedKey === 'zip_android_ok' && readyZip?.filename === 'project.zip'
-                  ? `Android скачан (${readyZip.kb} КБ)`
-                  : 'Android project.zip'}
-            </button>
-            {readyZip && (
-              <a
-                href={readyZip.url}
-                download={readyZip.filename}
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium underline"
-                style={{ backgroundColor: c.surface, borderColor: c.pine, color: c.pine }}
-              >
-                Сохранить {readyZip.filename} ({readyZip.kb} КБ)
-              </a>
-            )}
-            <button
-              onClick={() => setActiveTab('CODE')}
-              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
-              style={{
-                backgroundColor: activeTab === 'CODE' ? c.primaryBtnBg : c.surface,
-                color: activeTab === 'CODE' ? c.primaryBtnText : c.text,
-                borderColor: c.border,
-              }}
-            >
-              <FileCode2 className="h-3.5 w-3.5" />
-              Код Kotlin (.kt)
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium" style={{ color: c.textSecondary }}>
-              Проверка времени:
-            </span>
-            <button
-              onClick={() => setSimMinutes(null)}
-              className="rounded-md border px-2 py-1 text-[11px] font-medium"
-              style={{
-                backgroundColor: simMinutes === null ? c.primaryBtnBg : c.surface,
-                color: simMinutes === null ? c.primaryBtnText : c.textSecondary,
-                borderColor: c.border,
-              }}
-            >
-              Сейчас
-            </button>
-            {timePresets.map((p) => (
-              <button
-                key={p.label}
-                onClick={() => setSimMinutes(p.mins)}
-                className="rounded-md border px-2 py-1 text-[11px] font-medium"
-                style={{
-                  backgroundColor: simMinutes === p.mins ? c.pine : c.surface,
-                  color: simMinutes === p.mins ? '#FFFFFF' : c.textSecondary,
-                  borderColor: simMinutes === p.mins ? c.pine : c.border,
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        </div>
-      )}
-
-
       <div className="relative z-10 mx-auto flex min-h-[100dvh] max-w-xl flex-col">
         <header
-          className="sticky top-0 z-30 px-4 pb-2.5"
+          className="app-header sticky top-0 z-30 px-4 pb-2.5"
           style={{ backgroundColor: 'var(--header)', paddingTop: 'calc(0.65rem + env(safe-area-inset-top))', backdropFilter: 'blur(14px)' }}
         >
           <div className="flex items-center gap-3">
             <img src="/gerb.png" alt="Герб ГАПОУ КГК" className="h-11 w-auto shrink-0" />
             <button onClick={openPicker} className="min-w-0 flex-1 text-left" aria-label="Сменить группу или преподавателя">
               <span className="flex items-center gap-1.5">
-                <span className={`truncate font-display font-semibold ${isTeacherMode ? 'text-base' : 'text-xl'}`}>
+                <span className={`truncate font-display font-semibold ${isTeacherMode ? 'text-base' : 'text-lg'}`}>
                   {currentEntity ?? 'Выберите группу'}
                 </span>
                 <ChevronDown className="h-4 w-4 shrink-0 text-mute" />
@@ -1223,9 +1066,12 @@ export default function App() {
                 </div>
               )}
 
-              {/* NOW panel: the crest's diagonal split, green over coal */}
               <section className="hero" aria-label="Сейчас">
-                <div className="hero-wedge" aria-hidden="true" />
+                <svg className="orbits" viewBox="0 0 300 240" aria-hidden="true">
+                  {Array.from({length: 16}, (_, i) => (
+                    <ellipse key={i} cx="178" cy="112" rx={64 + i * 7} ry={26 + i * 4} transform={`rotate(${-58 + i * 2} 178 112)`} />
+                  ))}
+                </svg>
                 <div className="relative">
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="font-semibold">{focus ? liveStatus.label : liveStatus.kind === 'FINISHED' ? 'Пары закончились' : liveStatus.label}</span>
@@ -1234,22 +1080,22 @@ export default function App() {
 
                   {countdown ? (
                     <div className="mt-3">
-                      <div className="font-display text-[52px] font-semibold leading-none tracking-tight tabular-nums">
+                      <div className="font-display hero-time font-semibold leading-none tracking-tight tabular-nums">
                         {formatMinutesRemaining(countdown.mins)}
                       </div>
                       <div className="mt-1.5 text-sm hero-mute">{countdown.caption}</div>
                     </div>
                   ) : liveStatus.kind === 'FUTURE_DAY' && firstTime ? (
                     <div className="mt-3">
-                      <div className="font-display text-[52px] font-semibold leading-none tabular-nums">{firstTime}</div>
+                      <div className="font-display hero-time font-semibold leading-none tabular-nums">{firstTime}</div>
                       <div className="mt-1.5 text-sm hero-mute">начало первой пары</div>
                     </div>
                   ) : (
-                    <p className="mt-3 pr-24 text-base hero-mute">{activeLessons.length ? liveStatus.sublabel : 'В этот день занятий нет'}</p>
+                    <p className="mt-3 pr-10 text-base hero-mute">{activeLessons.length ? liveStatus.sublabel : 'В этот день занятий нет'}</p>
                   )}
 
                   {focus && (
-                    <button onClick={() => scrollToPair(focus.slot.pairNumber)} className="mt-5 flex w-full items-end justify-between gap-3 text-left">
+                    <button onClick={() => scrollToPair(focus.slot.pairNumber)} className="hero-subject mt-4 flex w-full items-center justify-between gap-3 text-left">
                       <span className="min-w-0">
                         <span className="block text-[13px] hero-mute">
                           {current ? 'Сейчас' : 'Дальше'}: {formatPairTitle(focus.slot.pairNumber, focus.slot.label)}
@@ -1279,6 +1125,7 @@ export default function App() {
                       </button>
                       <div className="flex justify-between text-xs tabular-nums hero-mute">
                         <span>{firstTime}</span>
+                        <span>Прошло {dayPercent}% дня</span>
                         <span>{lastTime}</span>
                       </div>
                     </div>
@@ -1296,7 +1143,11 @@ export default function App() {
                   <button onClick={openPicker} className="chip mt-4">{isTeacherMode ? 'Выбрать преподавателя' : 'Выбрать другую группу'}</button>
                 </div>
               ) : (
-                <ol className="pt-2">
+                <ol className="timeline" aria-label="Расписание пар">
+                  <li role="presentation" className="mb-3 flex items-center justify-between">
+                    <h2 className="text-xl font-bold tracking-tight">Расписание</h2>
+                    <span className="text-sm font-medium text-mute">Всего пар · {activeLessons.length}</span>
+                  </li>
                   {visibleSlots.map((slot, idx) => {
                     const prevSlot = idx > 0 ? visibleSlots[idx - 1] : null;
                     const gap = prevSlot ? computeBreakBetween(prevSlot.timeSpan, slot.timeSpan) : null;
@@ -1316,7 +1167,7 @@ export default function App() {
                     return (
                       <li key={slot.pairNumber} id={`pair-${slot.pairNumber}`}>
                         {gap && (
-                          <div className={`ml-[60px] py-2 text-[13px] ${isBreakNow ? 'font-semibold text-green' : 'text-mute'}`}>
+                          <div className={`break-label ml-[60px] py-2 text-[13px] ${isBreakNow ? 'font-semibold text-green' : 'text-mute'}`}>
                             {gap[2] >= 25 ? 'Большая перемена' : 'Перемена'} {gap[2]} мин
                             {isBreakNow && `, осталось ${formatMinutesRemaining(gap[1] - effectiveNowMins)}`}
                             {transition && !isPast && <span className="block font-medium text-alert">{transition}</span>}
@@ -1601,77 +1452,9 @@ export default function App() {
             </div>
           )}
 
-          {isDevPreview && activeTab === 'CODE' && (
-            <div className="space-y-4">
-              <div className="rounded-lg border p-4" style={{ backgroundColor: c.surface, borderColor: c.border }}>
-                <h1 className="text-lg font-medium" style={{ fontFamily: 'var(--font-display)' }}>
-                  Обновлённые исходники Android (Kotlin)
-                </h1>
-                <p className="mt-1 text-xs leading-relaxed" style={{ color: c.textSecondary }}>
-                  Скачайте готовый <strong>project.zip</strong> кнопкой вверху и замените им файл в репозитории{' '}
-                  <code>kromp3883/kumgk</code> — GitHub Actions автоматически соберёт новый APK.
-                </p>
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      'Parser.kt',
-                      'Screens.kt',
-                      'MainActivity.kt',
-                      'ScheduleWidgetProvider.kt',
-                      'ScheduleCheckJobService.kt',
-                      'Theme.kt',
-                    ] as const
-                  ).map((name) => (
-                    <button
-                      key={name}
-                      onClick={() => setActiveKtFile(name)}
-                      className="rounded-lg border px-3 py-1.5 text-xs font-medium"
-                      style={{
-                        backgroundColor: activeKtFile === name ? c.primaryBtnBg : c.bg,
-                        color: activeKtFile === name ? c.primaryBtnText : c.text,
-                        borderColor: c.border,
-                      }}
-                    >
-                      {name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-lg border" style={{ backgroundColor: c.surface, borderColor: c.border }}>
-                <div
-                  className="flex items-center justify-between border-b px-4 py-2.5"
-                  style={{ borderColor: c.border }}
-                >
-                  <span className="text-xs font-medium">{activeKtFile}</span>
-                  <button
-                    onClick={() => copyText(activeKtFile, androidFiles[activeKtFile] ?? '')}
-                    className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium"
-                    style={{ borderColor: c.border }}
-                  >
-                    {copiedKey === activeKtFile ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" style={{ color: c.pine }} />
-                        Скопировано
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Копировать файл
-                      </>
-                    )}
-                  </button>
-                </div>
-                <pre className="max-h-[480px] overflow-auto p-4 text-[11px] leading-relaxed">
-                  <code>{androidFiles[activeKtFile] ?? 'Загрузка файла…'}</code>
-                </pre>
-              </div>
-            </div>
-          )}
         </main>
 
-        <nav className="fixed inset-x-0 bottom-0 z-30 px-3" style={{ paddingBottom: 'calc(0.6rem + env(safe-area-inset-bottom))' }}>
+        <nav aria-label="Разделы" className="fixed inset-x-0 bottom-0 z-30 px-3" style={{ paddingBottom: 'calc(0.6rem + env(safe-area-inset-bottom))' }}>
           <div className="dock mx-auto flex max-w-md gap-1 p-1.5">
             {([['SCHEDULE', 'Сегодня', Calendar], ['GROUPS', 'Группы', Users], ['DIRECTORY', 'Поиск', Search], ['BELLS', 'Звонки', Clock]] as const).map(([tab, label, Icon]) => (
               <button key={tab} onClick={() => { setActiveTab(tab); window.scrollTo(0, 0); }} aria-current={activeTab === tab ? 'page' : undefined} className="dock-item">
