@@ -1,0 +1,535 @@
+.kgk-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse 68% 58% at 98% 4%, rgba(7, 90, 168, 0.92) 0%, rgba(11, 72, 138, 0.38) 46%, transparent 74%),
+    linear-gradient(218deg, #075aa8 0%, #0d356a 46%, #142442 100%);
+  background-size: 135% 135%;
+  opacity: 1;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: kgk-bg-drift 30s ease-in-out infinite alternate;
+}
+
+.kgk-splash-exit {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kgk-splash-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 3 перекрывающихся мягких градиентных слоя с разной скоростью и фазой */
+.kgk-bg-layer {
+  position: absolute;
+  inset: -14%;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.kgk-bg-layer-1 {
+  background: radial-gradient(
+    ellipse 64% 56% at 88% 12%,
+    rgba(7, 90, 168, 0.62) 0%,
+    rgba(16, 78, 150, 0.24) 44%,
+    transparent 74%
+  );
+  animation: kgk-layer-drift-1 30s ease-in-out infinite alternate;
+}
+
+.kgk-bg-layer-2 {
+  background: radial-gradient(
+    ellipse 72% 62% at 14% 88%,
+    rgba(20, 36, 66, 0.88) 0%,
+    rgba(18, 42, 82, 0.42) 48%,
+    transparent 78%
+  );
+  animation: kgk-layer-drift-2 34s ease-in-out -9s infinite alternate;
+}
+
+.kgk-bg-layer-3 {
+  background: linear-gradient(
+    125deg,
+    rgba(20, 36, 66, 0.4) 0%,
+    rgba(10, 98, 181, 0.26) 50%,
+    rgba(7, 90, 168, 0.38) 100%
+  );
+  animation: kgk-layer-drift-3 38s ease-in-out -15s infinite alternate;
+}
+
+/* 3 очень слабых радиальных световых пятна (прозрачность 0.05–0.10, радиус 35–50vw) */
+.kgk-bg-spot {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.kgk-bg-spot-tr {
+  width: 92vw;
+  height: 92vw;
+  max-width: 960px;
+  max-height: 960px;
+  top: -34%;
+  right: -28%;
+  background: radial-gradient(circle, rgba(64, 178, 255, 0.095) 0%, rgba(7, 90, 168, 0.04) 46%, transparent 72%);
+  animation: kgk-spot-drift-tr 25s ease-in-out infinite alternate;
+}
+
+.kgk-bg-spot-bl {
+  width: 86vw;
+  height: 86vw;
+  max-width: 880px;
+  max-height: 880px;
+  bottom: -32%;
+  left: -26%;
+  background: radial-gradient(circle, rgba(98, 107, 255, 0.07) 0%, rgba(56, 74, 164, 0.03) 48%, transparent 72%);
+  animation: kgk-spot-drift-bl 29s ease-in-out -7s infinite alternate;
+}
+
+.kgk-bg-spot-br {
+  width: 78vw;
+  height: 78vw;
+  max-width: 800px;
+  max-height: 800px;
+  bottom: -28%;
+  right: -22%;
+  background: radial-gradient(circle, rgba(26, 156, 184, 0.08) 0%, rgba(16, 104, 146, 0.03) 46%, transparent 72%);
+  animation: kgk-spot-drift-br 33s ease-in-out -13s infinite alternate;
+}
+
+/* Мягкая защита центральной зоны, чтобы линии никогда не перекрывали логотип КГК */
+.kgk-splash-contours-wrap {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse 36% 28% at 50% 50%, transparent 0%, transparent 48%, black 100%);
+  mask-image: radial-gradient(ellipse 36% 28% at 50% 50%, transparent 0%, transparent 48%, black 100%);
+}
+
+/* Базовый стиль контуров — идентичный карточке расписания (#78CFFF, 1px, opacity 0.10–0.16) */
+.kgk-splash-contours {
+  position: absolute;
+  height: auto;
+  overflow: visible;
+  fill: none;
+  stroke: #78cfff;
+  stroke-width: 1px;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* 1. Правый верхний угол — крупная фигура (как на карточке) */
+.kgk-contours-tr {
+  width: clamp(320px, 64vw, 580px);
+  top: -12%;
+  right: -18%;
+  --c-op: 0.15;
+  animation:
+    kgk-contours-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 40ms forwards,
+    kgk-contour-float-tr 22s ease-in-out infinite alternate;
+}
+
+/* 2. Левый нижний угол — зеркальная фигура меньшего размера */
+.kgk-contours-bl {
+  width: clamp(220px, 44vw, 400px);
+  bottom: -14%;
+  left: -17%;
+  --c-op: 0.13;
+  animation:
+    kgk-contours-in 460ms cubic-bezier(0.22, 1, 0.36, 1) 80ms forwards,
+    kgk-contour-float-bl 22s ease-in-out -6s infinite alternate;
+}
+
+/* 3. Правый нижний угол — небольшая основная фигура */
+.kgk-contours-br {
+  width: clamp(160px, 31vw, 290px);
+  bottom: -10%;
+  right: -12%;
+  --c-op: 0.12;
+  animation:
+    kgk-contours-in 480ms cubic-bezier(0.22, 1, 0.36, 1) 110ms forwards,
+    kgk-contour-float-br 22s ease-in-out -11s infinite alternate;
+}
+
+/* 4–6. Малые самостоятельные контурные фигуры (25–35% размера основной) */
+.kgk-contours-mini-tr {
+  width: clamp(100px, 20vw, 180px);
+  top: 2%;
+  right: 2%;
+  --c-op: 0.16;
+  animation:
+    kgk-contours-in 520ms cubic-bezier(0.22, 1, 0.36, 1) 140ms forwards,
+    kgk-contour-float-mini-1 17s ease-in-out infinite alternate;
+}
+
+.kgk-contours-mini-bl {
+  width: clamp(92px, 18.5vw, 168px);
+  bottom: 10%;
+  left: -5%;
+  --c-op: 0.11;
+  animation:
+    kgk-contours-in 540ms cubic-bezier(0.22, 1, 0.36, 1) 170ms forwards,
+    kgk-contour-float-mini-2 26s ease-in-out -8s infinite alternate;
+}
+
+.kgk-contours-mini-br {
+  width: clamp(84px, 16.5vw, 150px);
+  bottom: 12%;
+  right: -3%;
+  --c-op: 0.1;
+  animation:
+    kgk-contours-in 560ms cubic-bezier(0.22, 1, 0.36, 1) 200ms forwards,
+    kgk-contour-float-mini-3 19s ease-in-out -5s infinite alternate;
+}
+
+.kgk-splash-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.kgk-splash-logo-wrap {
+  width: clamp(215px, 64vw, 340px);
+  filter: drop-shadow(0 12px 30px rgba(4, 14, 34, 0.42));
+  transform: scale(1);
+  transform-origin: center center;
+  will-change: transform;
+  animation: kgk-logo-settle 340ms cubic-bezier(0.22, 1, 0.36, 1) 1500ms forwards;
+}
+
+.kgk-splash-exit .kgk-splash-logo-wrap {
+  animation: none;
+  transform: scale(1.06);
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kgk-splash-logo {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* ЭТАП 1: Белая основа с тёмно-синей угловатой рамкой (0–340 мс) */
+.kgk-frame-bg {
+  opacity: 0;
+  transform: scale(0.96);
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: kgk-frame-in 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ЭТАП 2: Первая полосатая буква «К» (150–700 мс) */
+.kgk-stripe {
+  opacity: 0;
+  transform: translateX(-12px);
+  transform-box: fill-box;
+  animation: kgk-stripe-in 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.kgk-stripe-1 { animation-delay: 150ms; }
+.kgk-stripe-2 { animation-delay: 205ms; }
+.kgk-stripe-3 { animation-delay: 260ms; }
+.kgk-stripe-4 { animation-delay: 315ms; }
+.kgk-stripe-5 { animation-delay: 370ms; }
+.kgk-stripe-6 { animation-delay: 425ms; }
+.kgk-stripe-7 { animation-delay: 480ms; }
+.kgk-stripe-8 { animation-delay: 535ms; }
+
+/* Тёмно-синий треугольный клин справа у первой буквы «К» */
+.kgk-k-wedge {
+  opacity: 0;
+  transform: scale(0.75);
+  transform-box: fill-box;
+  transform-origin: right center;
+  animation: kgk-crest-in 280ms cubic-bezier(0.22, 1, 0.36, 1) 460ms forwards;
+}
+
+/* Герб ГАПОУ КГК внутри верхней части первой буквы «К» */
+.kgk-crest {
+  opacity: 0;
+  transform: scale(0.86);
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: kgk-crest-in 380ms cubic-bezier(0.22, 1, 0.36, 1) 300ms forwards;
+}
+
+/* Подписи «КУМЕРТАУСКИЙ» и «ГОРНЫЙ КОЛЛЕДЖ» */
+.kgk-caption {
+  opacity: 0;
+  transform-box: fill-box;
+  animation: kgk-caption-in 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.kgk-caption-top {
+  transform: translateY(-4px);
+  animation-delay: 930ms;
+}
+.kgk-caption-bottom {
+  transform: translateY(4px);
+  animation-delay: 1010ms;
+}
+
+/* ЭТАП 3: Центральная буква «Г» через SVG clipPath (400–950 мс) */
+.kgk-g-stem-rect {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transform: scaleY(0);
+  animation: kgk-reveal-y 380ms cubic-bezier(0.22, 1, 0.36, 1) 400ms forwards;
+}
+
+.kgk-g-bar-rect {
+  transform-box: fill-box;
+  transform-origin: left center;
+  transform: scaleX(0);
+  animation: kgk-reveal-x 340ms cubic-bezier(0.22, 1, 0.36, 1) 610ms forwards;
+}
+
+/* ЭТАП 4: Правая буква «К» (650–1150 мс) */
+.kgk-rk-stem {
+  opacity: 0;
+  transform: translateY(8px);
+  transform-box: fill-box;
+  animation: kgk-part-in 280ms cubic-bezier(0.22, 1, 0.36, 1) 650ms forwards;
+}
+
+.kgk-rk-top {
+  opacity: 0;
+  transform: translate(6px, -10px);
+  transform-box: fill-box;
+  animation: kgk-part-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 760ms forwards;
+}
+
+.kgk-rk-bottom {
+  opacity: 0;
+  transform: translate(6px, 10px);
+  transform-box: fill-box;
+  animation: kgk-part-in 320ms cubic-bezier(0.22, 1, 0.36, 1) 830ms forwards;
+}
+
+/* ЭТАП 5: Мягкий диагональный световой блик (1100–1550 мс) */
+.kgk-sheen-beam {
+  opacity: 0;
+  transform: translateX(0);
+  animation: kgk-sheen-sweep 460ms cubic-bezier(0.22, 1, 0.36, 1) 1100ms forwards;
+}
+
+@keyframes kgk-bg-drift {
+  from { background-position: 0% 18%; }
+  to { background-position: 100% 82%; }
+}
+
+@keyframes kgk-layer-drift-1 {
+  from { transform: translate(0%, 0%) scale(1); }
+  to { transform: translate(-4%, 3%) scale(1.06); }
+}
+
+@keyframes kgk-layer-drift-2 {
+  from { transform: translate(0%, 0%) scale(1); }
+  to { transform: translate(4%, -3%) scale(1.05); }
+}
+
+@keyframes kgk-layer-drift-3 {
+  from { transform: translate(-2%, 2%) scale(1.02); }
+  to { transform: translate(3%, -2%) scale(1.08); }
+}
+
+@keyframes kgk-spot-drift-tr {
+  from { transform: translate(0%, 0%) scale(1); opacity: 0.9; }
+  to { transform: translate(-6%, 7%) scale(1.08); opacity: 1; }
+}
+
+@keyframes kgk-spot-drift-bl {
+  from { transform: translate(0%, 0%) scale(1); opacity: 0.85; }
+  to { transform: translate(6%, -5%) scale(1.07); opacity: 1; }
+}
+
+@keyframes kgk-spot-drift-br {
+  from { transform: translate(0%, 0%) scale(1); opacity: 0.88; }
+  to { transform: translate(-5%, -6%) scale(1.06); opacity: 1; }
+}
+
+@keyframes kgk-contours-in {
+  from { opacity: 0; }
+  to { opacity: var(--c-op, 0.13); }
+}
+
+@keyframes kgk-contour-float-tr {
+  from { transform: translate(0px, 0px) rotate(0deg) scale(1); }
+  to { transform: translate(-5px, 4px) rotate(1.4deg) scale(1.03); }
+}
+
+@keyframes kgk-contour-float-bl {
+  from { transform: scale(-1, -1) translate(0px, 0px) rotate(0deg); }
+  to { transform: scale(-1.03, -1.03) translate(-4px, 3px) rotate(-1.6deg); }
+}
+
+@keyframes kgk-contour-float-br {
+  from { transform: rotate(90deg) translate(0px, 0px) scale(1); }
+  to { transform: rotate(91.5deg) translate(-3px, -4px) scale(1.03); }
+}
+
+@keyframes kgk-contour-float-mini-1 {
+  from { transform: translate(0px, 0px) rotate(0deg) scale(1); }
+  to { transform: translate(-4px, 5px) rotate(-2deg) scale(1.05); }
+}
+
+@keyframes kgk-contour-float-mini-2 {
+  from { transform: rotate(160deg) translate(0px, 0px) scale(1); }
+  to { transform: rotate(162.5deg) translate(-4px, 3px) scale(1.04); }
+}
+
+@keyframes kgk-contour-float-mini-3 {
+  from { transform: rotate(-105deg) translate(0px, 0px) scale(1); }
+  to { transform: rotate(-102.5deg) translate(4px, -3px) scale(1.05); }
+}
+
+@keyframes kgk-frame-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes kgk-stripe-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes kgk-reveal-y {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+@keyframes kgk-reveal-x {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes kgk-part-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes kgk-sheen-sweep {
+  0% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(255px);
+  }
+}
+
+@keyframes kgk-crest-in {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes kgk-caption-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kgk-logo-settle {
+  from { transform: scale(1); }
+  to { transform: scale(1.025); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kgk-splash,
+  .kgk-bg-layer,
+  .kgk-bg-spot {
+    animation: none !important;
+  }
+  .kgk-splash-contours {
+    animation: none !important;
+    opacity: var(--c-op, 0.12);
+  }
+  .kgk-contours-bl {
+    transform: scale(-1, -1);
+  }
+  .kgk-contours-br {
+    transform: rotate(90deg);
+  }
+  .kgk-contours-mini-bl {
+    transform: rotate(160deg);
+  }
+  .kgk-contours-mini-br {
+    transform: rotate(-105deg);
+  }
+  .kgk-frame-bg,
+  .kgk-stripe,
+  .kgk-k-wedge,
+  .kgk-crest,
+  .kgk-caption,
+  .kgk-rk-stem,
+  .kgk-rk-top,
+  .kgk-rk-bottom {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .kgk-g-stem-rect,
+  .kgk-g-bar-rect {
+    animation: none !important;
+    transform: none !important;
+  }
+  .kgk-sheen-beam {
+    display: none;
+  }
+  .kgk-splash-logo-wrap,
+  .kgk-splash-exit .kgk-splash-logo-wrap {
+    animation: none !important;
+    transform: none !important;
+  }
+}

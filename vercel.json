@@ -62,6 +62,9 @@
   "functions": {
     "api/teacher-announcement.ts": {
       "maxDuration": 60
+    },
+    "api/ai.ts": {
+      "maxDuration": 60
     }
   }
 }

@@ -111,7 +111,43 @@
       linear-gradient(120deg, var(--hero) 25%, var(--w1));
     box-shadow: 0 10px 24px -12px var(--w1);
   }
-  .orbits { position: absolute; width: 310px; top: -55px; right: -85px; fill: none; stroke: var(--g3); opacity: .31; pointer-events: none; }
+  .orbits {
+    position: absolute;
+    width: 310px;
+    top: -55px;
+    right: -85px;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    will-change: transform;
+    animation: contour-float var(--contour-float-dur, 20s) ease-in-out infinite;
+  }
+  .orbits-breath {
+    transform-origin: 59.3333% 46.6667%;
+    will-change: transform;
+    animation: contour-breath var(--contour-breath-dur, 16s) ease-in-out infinite;
+  }
+  .orbits-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    fill: none;
+    stroke: var(--g3);
+    opacity: .31;
+    transform-origin: 59.3333% 46.6667%;
+    will-change: transform;
+    animation: contour-rotate var(--contour-rot-dur, 32s) ease-in-out infinite;
+  }
+  .orbits[data-motion="paused"],
+  .orbits[data-motion="paused"] .orbits-breath,
+  .orbits[data-motion="paused"] .orbits-svg {
+    animation-play-state: paused;
+  }
+  .orbits[data-motion="off"],
+  .orbits[data-motion="off"] .orbits-breath,
+  .orbits[data-motion="off"] .orbits-svg {
+    animation: none;
+  }
   .hero-clock { border-radius: 12px; padding: 5px 11px; background: #05142e66; border: 1px solid #ffffff38; font-weight: 650; }
   .hero-time { font-size: clamp(28px, 8.6vw, 46px); overflow-wrap: anywhere; }
   .hero-mute { color: #e2ecff; }
@@ -151,6 +187,23 @@
   .dock-item[aria-current="page"] { background: var(--green-soft); color: var(--green); font-weight: 700; }
 }
 
+@keyframes contour-float {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(var(--contour-x, 4px), calc(var(--contour-y, 3px) * -0.8), 0); }
+  50% { transform: translate3d(calc(var(--contour-x, 4px) * -0.6), var(--contour-y, 3px), 0); }
+  75% { transform: translate3d(calc(var(--contour-x, 4px) * -1), calc(var(--contour-y, 3px) * -0.5), 0); }
+}
+@keyframes contour-breath {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(var(--contour-scale, 1.035)); }
+}
+@keyframes contour-rotate {
+  0%, 100% { transform: rotate(calc(var(--contour-rot, 1.5deg) * -1)); }
+  50% { transform: rotate(var(--contour-rot, 1.5deg)); }
+}
 @keyframes flow { to { transform: translateX(280px); } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0.4; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation: none !important; }
+  .orbits, .orbits-breath, .orbits-svg { animation: none !important; transform: none !important; }
+}

@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { getTeacherSession, normalizeGroupName, normalizeTeacherName } from '../server/teacherAuth.js';
 import { clientIp, consumeLocalLimit, isSameOrigin, readBody, type RequestLike } from '../server/requestSecurity.js';
 import { consumeLimit, equalFilter, filteredPath, supabaseFetch } from '../server/supabase.js';

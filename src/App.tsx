@@ -11,6 +11,7 @@ import {
   Clock,
   Coffee,
   Copy,
+  Download,
   GraduationCap,
   ImagePlus,
   MapPin,
@@ -57,6 +58,7 @@ import { dispatchScheduleNotification, useScheduleNotifications } from './useSch
 import { TEACHER_ACCOUNTS } from './teacherAccounts';
 import { SettingRow, Sheet } from './ui';
 import { PALETTES, readPalette } from './palettes';
+import { AnimatedContours } from './AnimatedContours';
 
 type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS';
 type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
@@ -193,6 +195,8 @@ export default function App() {
   const [noticeText, setNoticeText] = useState('Сегодня пары не будет.');
   const [noticeSending, setNoticeSending] = useState(false);
   const [noticeFeedback, setNoticeFeedback] = useState('');
+  const [zipBusy, setZipBusy] = useState<'' | 'web' | 'android'>('');
+  const [zipStatus, setZipStatus] = useState('');
   const [pushBusy, setPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState('');
   const [pushSavedGroup, setPushSavedGroup] = useState<string>(() => localStorage.getItem('kgk_push_group') || '');
@@ -1000,6 +1004,75 @@ export default function App() {
         </header>
 
         <main className="flex-1 px-4 pt-2" style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom))' }}>
+          {import.meta.env.DEV && (
+            <div className="card mb-3 flex flex-wrap items-center gap-2 p-3">
+              <button
+                type="button"
+                disabled={Boolean(zipBusy)}
+                onClick={async () => {
+                  setZipBusy('web');
+                  setZipStatus('');
+                  try {
+                    const res = await fetch('/api/web-zip-b64');
+                    const data = (await res.json()) as { base64?: string; filename?: string; error?: string };
+                    if (!res.ok || !data.base64) throw new Error(data.error || 'Архив не найден');
+                    const bin = atob(data.base64);
+                    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+                    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = data.filename || 'web-vercel.zip';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 4000);
+                    setZipStatus('web-vercel.zip скачивается');
+                  } catch (e) {
+                    setZipStatus(e instanceof Error ? e.message : 'Ошибка скачивания');
+                  } finally {
+                    setZipBusy('');
+                  }
+                }}
+                className="btn-primary !min-h-10 flex-1 !px-3 text-[13px]"
+              >
+                <Download className="h-4 w-4" />
+                {zipBusy === 'web' ? 'Готовим…' : 'PWA + ИИ (ZIP)'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(zipBusy)}
+                onClick={async () => {
+                  setZipBusy('android');
+                  setZipStatus('');
+                  try {
+                    const res = await fetch('/api/project-zip-b64');
+                    const data = (await res.json()) as { base64?: string; filename?: string; error?: string };
+                    if (!res.ok || !data.base64) throw new Error(data.error || 'Архив не найден');
+                    const bin = atob(data.base64);
+                    const bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+                    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = data.filename || 'project.zip';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 4000);
+                    setZipStatus('project.zip скачивается');
+                  } catch (e) {
+                    setZipStatus(e instanceof Error ? e.message : 'Ошибка скачивания');
+                  } finally {
+                    setZipBusy('');
+                  }
+                }}
+                className="chip !min-h-10 flex-1 !px-3 text-[13px]"
+              >
+                <Download className="h-4 w-4" />
+                {zipBusy === 'android' ? 'Готовим…' : 'Android v2.4 (ZIP)'}
+              </button>
+              {zipStatus && <p className="w-full text-center text-xs text-mute">{zipStatus}</p>}
+            </div>
+          )}
           {loading && !schedule && (
             <div className="space-y-3" role="status" aria-label="Загружаем расписание">
               <div className="h-56 animate-pulse rounded-[28px] bg-card" />
@@ -1067,11 +1140,7 @@ export default function App() {
               )}
 
               <section className="hero" aria-label="Сейчас">
-                <svg className="orbits" viewBox="0 0 300 240" aria-hidden="true">
-                  {Array.from({length: 16}, (_, i) => (
-                    <ellipse key={i} cx="178" cy="112" rx={64 + i * 7} ry={26 + i * 4} transform={`rotate(${-58 + i * 2} 178 112)`} />
-                  ))}
-                </svg>
+                <AnimatedContours />
                 <div className="relative">
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="font-semibold">{focus ? liveStatus.label : liveStatus.kind === 'FINISHED' ? 'Пары закончились' : liveStatus.label}</span>
