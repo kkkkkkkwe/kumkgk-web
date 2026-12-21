@@ -29,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildDirectoryIndex,
+  buildDirectoryIndex, collegeIso, displayDate, publishedGroups, selectDay, roomSessionAt, canSuggestRooms,
   buildTeacherSlots,
   CompactSlotSnapshot,
   computeBreakBetween,
@@ -179,8 +179,9 @@ function writeDiffStore(store: Record<string, DiffSnapshotRecord>) {
 
 export default function App() {
   const [isDark, setIsDark] = useState(() => localStorage.getItem('kgk_theme') === 'dark');
-  const [schedule, setSchedule] = useState<ScheduleData | null>(() => readCachedSchedule('kgk_cached_schedule'));
-  const [isCachedFallback, setIsCachedFallback] = useState(false);
+  const [payload, setSchedule] = useState<ScheduleData | null>(() => readCachedSchedule('kgk_cached_schedule'));
+  const [isCachedFallback, setIsCachedFallback] = useState(!!payload);
+  const [pickedDate,setPickedDate]=useState<string|null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   // A teacher role is restored only from a server-verified HttpOnly session, never from localStorage.
@@ -232,6 +233,13 @@ export default function App() {
   // Time simulator state (null = real clock)
   const [simMinutes, setSimMinutes] = useState<number | null>(null);
   const [nowDate, setNowDate] = useState(() => new Date());
+  const todayIso=collegeIso(nowDate);
+  const viewDate=pickedDate??todayIso;
+  const schedule=useMemo(()=> {
+    const day=selectDay(payload,viewDate);
+    return day ? {...day,stale:!!day.stale || isCachedFallback} : null;
+  },[payload,viewDate,isCachedFallback]);
+  const publishedDates=useMemo(()=>[...new Set([todayIso,...(payload?.days??[]).flatMap(d=>d.dateIso?[d.dateIso]:[]),...(payload?.dateIso?[payload.dateIso]:[]),...(payload?.session?.calendar?.events??[]).map(e=>e.dateIso).filter(d=>d>=todayIso)])].sort(),[payload,todayIso]);
 
   const [copiedKey, setCopiedKey] = useState('');
 
@@ -258,8 +266,16 @@ export default function App() {
   const bgInputRef = useRef<HTMLInputElement | null>(null);
 
   const applyFetchedSchedule = useCallback((data: ScheduleData, fromBackground = false) => {
+    const previous=readCachedSchedule('kgk_cached_schedule');
+    if(data.ordinaryUnavailable && !data.fetchedAtMs && previous?.fetchedAtMs) {
+      data={...previous,session:data.session,stale:true,ordinaryUnavailable:true};
+    }
+    if(!data.session?.calendar && previous?.session?.calendar && previous.session.fetchedAtMs
+       && Date.now()-previous.session.fetchedAtMs < 86_400_000) {
+      data={...data,session:{...previous.session,status:'stale'}};
+    }
     setSchedule(data);
-    setIsCachedFallback(false);
+    setIsCachedFallback(Boolean(data.stale) || !navigator.onLine || !data.fetchedAtMs || Date.now()-data.fetchedAtMs > 300_000);
     lastPollAtRef.current = Date.now();
     try {
       localStorage.setItem('kgk_cached_schedule', JSON.stringify(data));
@@ -292,24 +308,14 @@ export default function App() {
         setError('');
       }
       try {
-        const res = await fetch('/api/schedule');
+        const res = await fetch('/api/schedule',{cache:'no-store'});
         if (!res.ok) throw new Error(`Ошибка загрузки (${res.status})`);
         const data: ScheduleData = await res.json();
         applyFetchedSchedule(data, silent);
       } catch (err) {
-        if (!silent) {
-          let hasCached = false;
-          try {
-            hasCached = Boolean(localStorage.getItem('kgk_cached_schedule'));
-          } catch {
-            hasCached = false;
-          }
-          if (hasCached) {
-            setIsCachedFallback(true);
-          } else {
-            setError(err instanceof Error ? err.message : 'Не удалось загрузить расписание с kumgk.ru');
-          }
-        }
+        // Also mark the in-memory copy stale when localStorage is full or disabled.
+        setIsCachedFallback(true);
+        setError(err instanceof Error ? err.message : 'Не удалось загрузить расписание с kumgk.ru');
       } finally {
         if (!silent) setLoading(false);
       }
@@ -367,10 +373,16 @@ export default function App() {
         loadSchedule(true);
       }
     };
+    const onOffline=()=>setIsCachedFallback(true);
+    const onOnline=()=>{void loadSchedule(true);};
+    window.addEventListener('offline',onOffline);
+    window.addEventListener('online',onOnline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearInterval(pollId);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('offline',onOffline);
+      window.removeEventListener('online',onOnline);
     };
   }, [loadSchedule]);
 
@@ -592,18 +604,19 @@ export default function App() {
     setTimeout(() => setCopiedKey(''), 1800);
   };
 
-  const allGroups = useMemo(() => (schedule ? Object.keys(schedule.groups) : []), [schedule]);
+  const allGroups = useMemo(() => publishedGroups(payload), [payload]);
   const directory = useMemo(() => buildDirectoryIndex(schedule), [schedule]);
   const allTeachers = useMemo(() => directory.teachers.map((t) => t.name), [directory.teachers]);
 
-  const activeGroup = selectedGroup && allGroups.includes(selectedGroup)
-    ? selectedGroup
-    : (selectedGroup ?? allGroups[0] ?? null);
+  const activeGroup = selectedGroup ?? (allGroups.length===1 ? allGroups[0] : null);
   const activeTeacher = selectedTeacher && allTeachers.includes(selectedTeacher)
     ? selectedTeacher
     : (selectedTeacher ?? allTeachers[0] ?? null);
 
   const isTeacherMode = userRole === 'TEACHER';
+  const groupEvents=useMemo(()=>(schedule?.session?.calendar?.events??[]).filter(e=>e.group===activeGroup && e.dateIso>=viewDate).sort((a,b)=>a.dateIso.localeCompare(b.dateIso)||(a.start??'').localeCompare(b.start??'')),[schedule,activeGroup,viewDate]);
+  const sessionNote=activeGroup ? schedule?.session?.calendar?.notes[activeGroup] : '';
+  const sessionUrl='https://kumgk.ru/raspisanie-zanyatij/raspisanie-sessii';
   const currentEntity = isTeacherMode ? activeTeacher : activeGroup;
   const activeFavorites = isTeacherMode ? favoriteTeachers : favoriteGroups;
   const isCurrentFav = Boolean(currentEntity && activeFavorites.includes(currentEntity));
@@ -662,7 +675,7 @@ export default function App() {
       setDiffStore(updated);
     }
 
-    if (notifyEnabled) {
+    if (notifyEnabled && viewDate===todayIso && !schedule.stale) {
       const sig = `${snapshotKey}|${nextFp}`;
       try {
         const prevSig = localStorage.getItem(LAST_NOTIFIED_SIG_KEY);
@@ -698,7 +711,7 @@ export default function App() {
         // ignore
       }
     }
-  }, [schedule, currentEntity, snapshotKey, rawSlots, notifyEnabled, isTeacherMode]);
+  }, [schedule, currentEntity, snapshotKey, rawSlots, notifyEnabled, isTeacherMode, viewDate, todayIso]);
 
   const scheduleDiff = useMemo(() => {
     if (!snapshotKey) return { totalChanges: 0, byPair: {}, removed: [], items: [] };
@@ -733,14 +746,9 @@ export default function App() {
     return { k1, k2 };
   }, [directory.rooms]);
 
-  const todayIso = useMemo(() => {
-    const y = nowDate.getFullYear();
-    const m = String(nowDate.getMonth() + 1).padStart(2, '0');
-    const d = String(nowDate.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }, [nowDate]);
-
-  const realNowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const collegeClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Yekaterinburg',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(nowDate);
+  const [h,m]=collegeClock.split(':').map(Number);
+  const realNowMins=h*60+m;
   const effectiveNowMins = simMinutes ?? realNowMins;
   const isSimulated = simMinutes !== null;
   const isToday = isSimulated || schedule?.dateIso === todayIso;
@@ -1089,15 +1097,21 @@ export default function App() {
             </div>
           )}
 
+          {schedule && <>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <label className="text-sm font-semibold" htmlFor="kgk-date">Дата расписания</label>
+              <select id="kgk-date" className="chip max-w-[65%]" value={viewDate} onChange={e=>{setPickedDate(e.target.value===todayIso?null:e.target.value);setSelectedDirEntry(null);}}>
+                {[...new Set([...publishedDates,viewDate])].sort().map(d=><option key={d} value={d}>{d===todayIso?'Сегодня · ':''}{displayDate(d)}</option>)}
+              </select>
+            </div>
+            {(schedule.stale || !schedule.session || schedule.session.status!=='current') && <p role="status" className="card mb-3 px-4 py-2 text-sm">{schedule.ordinaryUnavailable && !schedule.fetchedAtMs ? 'Обычное расписание недоступно; сведения о сессии показаны отдельно' : schedule.stale ? 'Сохранённая копия расписания' : 'Сведения о сессии не обновлены'}. {schedule.fetchedAtMs ? 'Последняя загрузка пар: '+new Date(schedule.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+' (Кумертау).' : 'Время обновления неизвестно.'} {schedule.session?.status==='stale' && schedule.session.fetchedAtMs ? 'Последняя загрузка сессии: '+new Date(schedule.session.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+'. ' : ''}Занятость кабинетов не подтверждена.</p>}
+          </>}
           {activeTab === 'SCHEDULE' && schedule && (
             <div className="space-y-3">
               {isSimulated && (
                 <button onClick={() => setSimMinutes(null)} className="w-full rounded-2xl bg-alert-soft px-4 py-2.5 text-left text-sm font-medium text-alert">
                   Тестовое время {clockStr}. Нажмите, чтобы вернуть настоящее
                 </button>
-              )}
-              {isCachedFallback && (
-                <p className="rounded-2xl bg-alert-soft px-4 py-2.5 text-sm text-alert">Показана сохранённая копия расписания</p>
               )}
               {[
                 { text: newDayNotice, close: () => setNewDayNotice('') },
@@ -1139,7 +1153,7 @@ export default function App() {
                 </div>
               )}
 
-              <section className="hero" aria-label="Сейчас">
+              {activeLessons.length>0 && <section className="hero" aria-label="Сейчас">
                 <AnimatedContours />
                 <div className="relative">
                   <div className="flex items-baseline justify-between gap-3 text-sm">
@@ -1200,14 +1214,14 @@ export default function App() {
                     </div>
                   )}
                 </div>
-              </section>
+              </section>}
 
               {visibleSlots.length === 0 ? (
                 <div className="card p-6 text-center">
                   <Coffee className="mx-auto h-7 w-7 text-green" />
-                  <p className="mt-2 font-semibold">Занятий нет</p>
+                  <p className="mt-2 font-semibold">{!currentEntity ? 'Выберите свою группу' : rawSlots?.length ? 'В опубликованной таблице пар нет' : 'Обычные пары не опубликованы'}</p>
                   <p className="mt-1 text-sm text-mute">
-                    {isTeacherMode ? `У преподавателя ${activeTeacher ?? ''}` : `У группы ${activeGroup ?? ''}`} на {schedule.dateText || 'выбранный день'} пары не назначены.
+                    {currentEntity ? currentEntity+' · '+schedule.dateText+'. Проверьте сессию и практику отдельно.' : 'Покажем только ваше расписание, без пар других групп.'}
                   </p>
                   <button onClick={openPicker} className="chip mt-4">{isTeacherMode ? 'Выбрать преподавателя' : 'Выбрать другую группу'}</button>
                 </div>
@@ -1259,7 +1273,7 @@ export default function App() {
                                 <div className="min-w-0 flex-1">
                                   <h2 className="truncate text-[15px] font-semibold">{slot.title}</h2>
                                   <p className="truncate text-[13px] text-mute">
-                                    Прошла{slot.rawRoom ? `, ауд. ${slot.room || slot.rawRoom}` : ''}
+                                    Прошла{slot.rawRoom ? `, ${slot.room || slot.rawRoom}` : ''}
                                   </p>
                                 </div>
                                 <button onClick={() => editNote(slot)} className="icon-btn -mr-2" aria-label="Добавить заметку">
@@ -1334,7 +1348,14 @@ export default function App() {
                 </ol>
               )}
 
-              {isTeacherMode && teacherSession && (
+              {!isTeacherMode && activeGroup && <section className="card p-4">
+                <h2 className="font-semibold">Сессия и практика · {activeGroup}</h2>
+                {groupEvents.slice(0,3).map((e,i)=><p key={i} className="mt-2 text-sm"><strong>{displayDate(e.dateIso)}{e.start?' · '+e.start:''}</strong><br/>{e.title} · {[e.room,e.building].filter(Boolean).join(', ') || 'место не указано'}</p>)}
+                {sessionNote && <p className="mt-2 text-sm">Примечание колледжа: {sessionNote}</p>}
+                {!groupEvents.length && !sessionNote && <p className="mt-2 text-sm">Нет опубликованных здесь сведений на эту дату или позже.</p>}
+                <a className="mt-2 inline-block underline text-sm" href={sessionUrl} target="_blank" rel="noreferrer">Расписание сессии колледжа</a>
+              </section>}
+              {isTeacherMode && teacherSession && viewDate===todayIso && (
                 <section className="card p-4">
                   <h2 className="font-semibold">Сообщить группе</h2>
                   <p className="mt-0.5 text-[13px] text-mute">Вы вошли как {teacherSession.teacher} — писать можно только группам своих пар.</p>
@@ -1385,7 +1406,7 @@ export default function App() {
                   <button key={crs} onClick={() => setCourseFilter(crs)} className="chip" aria-pressed={courseFilter === crs}>{crs} курс</button>
                 ))}
               </div>
-              {filteredGroups.length === 0 && <p className="card mt-4 p-5 text-center text-sm text-mute">Такой группы нет в расписании. Проверьте название или выберите «Все курсы».</p>}
+              {filteredGroups.length === 0 && <p className="card mt-4 p-5 text-center text-sm text-mute">Группа не найдена в опубликованных списках. Проверьте название или <a className="underline" href={sessionUrl} target="_blank" rel="noreferrer">откройте расписание сессии</a>.</p>}
               {[...courses, null].map((crs) => {
                 const list = filteredGroups.filter((g) => getCourseNumber(g, schedule?.dateIso ?? null) === crs);
                 if (!list.length) return null;
@@ -1404,7 +1425,7 @@ export default function App() {
                             >
                               <span className="block truncate pr-7 text-[17px] font-semibold">{g}</span>
                               <span className="mt-1 block text-[13px] text-mute">
-                                {lessons.length ? `Пар: ${lessons.length}, с ${lessons[0].timeSpan.split('–')[0]}` : 'Нет пар'}
+                                {lessons.length ? `Пар: ${lessons.length}, с ${lessons[0].timeSpan.split('–')[0]}` : 'Нет обычных пар в таблице'}
                               </span>
                             </button>
                             <button onClick={() => toggleFavorite(g)} className="icon-btn absolute right-0.5 top-1" aria-label="Избранное" aria-pressed={isFav}>
@@ -1429,7 +1450,7 @@ export default function App() {
                 {dirQuery && <button onClick={() => setDirQuery('')} className="icon-btn -mr-3" aria-label="Очистить"><X className="h-4 w-4" /></button>}
               </label>
               <div className="scroll-x -mx-4 mt-3 flex gap-2 px-4">
-                {([['ALL', 'Все'], ['FREE_ROOMS', 'Свободные кабинеты'], ['TEACHERS', 'Преподаватели'], ['ROOMS', 'Аудитории'], ['BUILDING_1', `Корпус 1 (${campusStats.k1})`], ['BUILDING_2', `Корпус 2 (${campusStats.k2})`]] as Array<[DirFilter, string]>).map(([key, label]) => (
+                {([['ALL', 'Все'], ['FREE_ROOMS', 'Без занятий по данным колледжа'], ['TEACHERS', 'Преподаватели'], ['ROOMS', 'Аудитории'], ['BUILDING_1', `Корпус 1 (${campusStats.k1})`], ['BUILDING_2', `Корпус 2 (${campusStats.k2})`]] as Array<[DirFilter, string]>).map(([key, label]) => (
                   <button key={key} onClick={() => setDirFilter(key)} className="chip" aria-pressed={dirFilter === key}>{label}</button>
                 ))}
               </div>
@@ -1443,7 +1464,7 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  <p className="mb-2 mt-4 font-semibold">Свободных кабинетов: {freeRooms.length}</p>
+                  <p className="mb-2 mt-4 font-semibold">{canSuggestRooms(schedule) ? 'Без занятий по опубликованным данным: '+freeRooms.length : 'Нет актуальных данных для проверки кабинетов'}</p>
                   <div className="grid grid-cols-3 gap-2">
                     {freeRooms.map((fr) => (
                       <button key={fr.room} onClick={() => openRoomInDir(fr.room)} className="card px-2 py-3 text-center">
@@ -1457,7 +1478,7 @@ export default function App() {
                 <>
                   {[
                     { title: 'Преподаватели', items: filteredTeachers, Icon: User, prefix: 'Пары' },
-                    { title: 'Аудитории', items: filteredRooms, Icon: Building2, prefix: 'Занята на парах' },
+                    { title: 'Аудитории', items: filteredRooms, Icon: Building2, prefix: 'Обычные пары' },
                   ].map(({ title, items, Icon, prefix }) =>
                     items.length > 0 ? (
                       <section key={title} className="mt-5">
@@ -1468,7 +1489,7 @@ export default function App() {
                               <span className="avatar"><Icon className="h-4 w-4" /></span>
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-[15px] font-medium">{e.name}</span>
-                                <span className="block truncate text-[13px] text-mute">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ')}</span>
+                                <span className="block truncate text-[13px] text-mute">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ') || 'нет в таблице'}</span>
                               </span>
                               <ArrowRight className="h-4 w-4 text-mute" />
                             </button>
@@ -1526,7 +1547,7 @@ export default function App() {
         <nav aria-label="Разделы" className="fixed inset-x-0 bottom-0 z-30 px-3" style={{ paddingBottom: 'calc(0.6rem + env(safe-area-inset-bottom))' }}>
           <div className="dock mx-auto flex max-w-md gap-1 p-1.5">
             {([['SCHEDULE', 'Сегодня', Calendar], ['GROUPS', 'Группы', Users], ['DIRECTORY', 'Поиск', Search], ['BELLS', 'Звонки', Clock]] as const).map(([tab, label, Icon]) => (
-              <button key={tab} onClick={() => { setActiveTab(tab); window.scrollTo(0, 0); }} aria-current={activeTab === tab ? 'page' : undefined} className="dock-item">
+              <button key={tab} onClick={() => { setActiveTab(tab); if(tab==='SCHEDULE')setPickedDate(null); window.scrollTo(0, 0); }} aria-current={activeTab === tab ? 'page' : undefined} className="dock-item">
                 <Icon className="h-5 w-5" />
                 <span>{label}</span>
               </button>
@@ -1538,7 +1559,9 @@ export default function App() {
       {selectedDirEntry && (
         <Sheet title={selectedDirEntry.name} subtitle={selectedDirEntry.isTeacher ? 'Преподаватель' : 'Аудитория'} onClose={() => setSelectedDirEntry(null)}>
           <div className="divide-y divide-line">
+            {!selectedDirEntry.isTeacher && (schedule?.session?.calendar?.events??[]).filter(e=>e.dateIso===viewDate && e.room && selectedDirEntry.name.split(' · ')[0]===e.room && (!e.building || selectedDirEntry.building===e.building)).map((e,i)=><p key={i} className="py-2 text-sm"><strong>Сессия{e.start?' · '+e.start:''}</strong>: {e.title} · {e.group}{e.end?' · до '+e.end:' · время окончания не опубликовано'}</p>)}
             {(schedule?.bells ?? []).map((bell) => {
+              const exams=!selectedDirEntry.isTeacher ? roomSessionAt(schedule,selectedDirEntry.name,selectedDirEntry.building,bell.timeSpan) : [];
               const matches = selectedDirEntry.slots.filter((s) => s.pairNumber === bell.pairNumber);
               return (
                 <div key={bell.pairNumber} className="flex gap-3 py-3">
@@ -1547,7 +1570,7 @@ export default function App() {
                     <div className="text-xs text-mute">{formatPairCode(bell.pairNumber, bell.label).replace(/^0/, '')}{bell.pairNumber ? ' пара' : ''}</div>
                   </div>
                   {matches.length === 0 ? (
-                    <span className="text-sm text-mute">Свободно</span>
+                    <span className="text-sm text-mute">{exams.length ? 'Сессия: '+exams.map(e=>e.group+(e.start?' с '+e.start:'')).join(', ')+'; проверьте время окончания' : selectedDirEntry.isTeacher ? 'Нет обычных пар в таблице' : canSuggestRooms(schedule) ? 'Нет занятий в опубликованных данных' : 'Занятость не подтверждена'}</span>
                   ) : (
                     <div className="flex-1 space-y-2">
                       {matches.map((m, i) => (

@@ -1,3 +1,4 @@
+import type { SessionCalendar } from '../server/sessionCalendar';
 export interface BellPeriod {
   pairNumber: number;
   timeSpan: string;
@@ -30,6 +31,41 @@ export interface ScheduleData {
   bells: BellPeriod[];
   groups: Record<string, LessonSlot[]>;
   fetchedAtMs?: number;
+  days?: Array<Pick<ScheduleData, 'dateIso'|'dateText'|'weekdayText'|'bells'|'groups'>>;
+  session?: { calendar: SessionCalendar | null; status:'current'|'stale'|'unavailable'; fetchedAtMs:number|null };
+  stale?: boolean;
+  ordinaryUnavailable?: boolean;
+}
+
+export function collegeIso(at:Date) {
+  return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Yekaterinburg'}).format(at);
+}
+export function displayDate(iso:string) {
+  return new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'numeric',month:'long'}).format(new Date(iso+'T12:00:00Z'));
+}
+export function publishedGroups(payload:ScheduleData|null):string[] {
+  if(!payload) return [];
+  return [...new Set([ ...Object.keys(payload.groups), ...(payload.days??[]).flatMap(d=>Object.keys(d.groups)),
+    ...(payload.session?.calendar?.groups??[]) ])].sort((a,b)=>a.localeCompare(b,'ru'));
+}
+export function selectDay(payload:ScheduleData|null, iso:string):ScheduleData|null {
+  if(!payload) return null;
+  const day=payload.days?.find(d=>d.dateIso===iso)??(payload.dateIso===iso?payload:null);
+  return day ? {...payload,...day} : {...payload,dateIso:iso,dateText:displayDate(iso),
+    weekdayText:new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',weekday:'long'}).format(new Date(iso+'T12:00:00Z')),bells:[],groups:{}};
+}
+export function roomSessionAt(schedule:ScheduleData|null, room:string, building:string, span:string) {
+  const limits=parseSpanMinutes(span);
+  if(!schedule || !limits) return [];
+  const key=(value:string)=>value.toLowerCase().replace(/\s+/g,'').split('·')[0];
+  return (schedule.session?.calendar?.events??[]).filter(e=>{
+    if(e.dateIso!==schedule.dateIso || !e.room || key(e.room)!==key(room) || (building && e.building && key(e.building)!==key(building))) return false;
+    const start=e.start ? parseTimeToMinutes(e.start) : null, end=e.end ? parseTimeToMinutes(e.end) : null;
+    return (start===null || start < limits[1]) && (end===null || limits[0] < end);
+  });
+}
+export function canSuggestRooms(schedule:ScheduleData|null) {
+  return !!schedule && !schedule.stale && schedule.session?.status==='current' && !!schedule.session.calendar && !schedule.session.calendar.events.some(e=>e.dateIso===schedule.dateIso && !e.room);
 }
 
 export interface DirectorySlot {
@@ -405,6 +441,11 @@ export function buildDirectoryIndex(schedule: ScheduleData | null): {
     }
   }
 
+  for(const event of schedule.session?.calendar?.events??[]) {
+    if(event.dateIso!==schedule.dateIso || !event.room) continue;
+    const name=[event.room,event.building].filter(Boolean).join(' · ');
+    if(!roomMap.has(name.toLowerCase())) roomMap.set(name.toLowerCase(),{name,building:event.building,slots:[]});
+  }
   const teachers: DirectoryEntry[] = [...teacherMap.entries()]
     .map(([k, v]) => ({
       id: `t:${k}`,
@@ -580,7 +621,9 @@ export function findFreeRooms(
   schedule: ScheduleData | null,
   pairNumber: number,
 ): Array<{ room: string; building: string }> {
-  if (!schedule) return [];
+  if (!schedule || !canSuggestRooms(schedule)) return [];
+  const span=schedule.bells.find(b=>b.pairNumber===pairNumber)?.timeSpan;
+  if(!span) return [];
   const allRooms = new Map<string, { room: string; building: string }>();
   const busyKeys = new Set<string>();
 
@@ -599,7 +642,7 @@ export function findFreeRooms(
   }
 
   return [...allRooms.entries()]
-    .filter(([key]) => !busyKeys.has(key))
+    .filter(([key,r]) => !busyKeys.has(key) && !roomSessionAt(schedule,r.room,r.building,span).length)
     .map(([, val]) => val)
     .sort((a, b) => a.room.localeCompare(b.room, 'ru'));
 }

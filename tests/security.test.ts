@@ -134,6 +134,7 @@ test('Concurrent schedule requests share one upstream fetch; API handles HEAD', 
   const orig = globalThis.fetch;
   let calls = 0;
   globalThis.fetch = async (input) => {
+    if(String(input).endsWith('/raspisanie-sessii'))return new Response('Not published',{status:404});
     assert.equal(String(input), 'https://kumgk.ru/raspisanie-zanyatij');
     calls++;
     return new Response(fixture, { headers: { 'content-type': 'text/html' } });

@@ -49,21 +49,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/project.zip', '**/web-vercel.zip', '**/assets/aistudio/**'],
           runtimeCaching: [
-            {
-              urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname === '/api/schedule',
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'kgk-schedule-api',
-                networkTimeoutSeconds: 6,
-                expiration: {
-                  maxEntries: 5,
-                  maxAgeSeconds: 60 * 60 * 24 * 7,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
+            // The app stores the last validated response with its original timestamp.
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

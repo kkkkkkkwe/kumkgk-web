@@ -1,4 +1,5 @@
 import { parse } from 'parse5';
+import { SESSION_URL, parseSessionCalendar, type SessionCalendar } from './sessionCalendar.js';
 
 interface BellPeriod {
   pairNumber: number;
@@ -50,7 +51,23 @@ const DEFAULT_BELLS: BellPeriod[] = [
 const UPSTREAM_URL = 'https://kumgk.ru/raspisanie-zanyatij';
 const ALLOWED_UPSTREAM_HOSTS = new Set(['kumgk.ru', 'www.kumgk.ru']);
 const MAX_UPSTREAM_BYTES = 5 * 1024 * 1024; // 5 MB cap
-const CACHE_TTL_MS = 20_000;
+const CACHE_TTL_MS = 120_000;
+const SESSION_TTL_MS = 30 * 60_000;
+type SessionState = { calendar: SessionCalendar | null; status: 'current' | 'stale' | 'unavailable'; fetchedAtMs: number | null };
+let cachedSession: { calendar: SessionCalendar; fetchedAtMs: number } | null = null;
+let retrySessionAt = 0;
+let pendingSession: Promise<SessionState> | null = null;
+
+function localIso(at: Date): string { return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(at); }
+function sectionDate(text: string) {
+  const match = /^(?:на\s+)?(\d{1,2})\s+([а-яё]+)\s+(20\d{2})(?:\s*г\.?)?(?:[\s(),]+[а-яё]+\)?)?$/i.exec(text.trim());
+  if (!match) return null;
+  const [day, month, year] = [Number(match[1]), MONTHS.indexOf(match[2].toLowerCase()), Number(match[3])];
+  const d = new Date(Date.UTC(year, month, day));
+  if (month < 0 || day < 1 || d.getUTCMonth() !== month) return null;
+  return {dateIso:d.toISOString().slice(0,10),dateText:day+' '+MONTHS[month]+' '+year+' г.',weekdayText:WEEKDAYS[d.getUTCDay()]};
+}
+
 
 let pendingSchedule: Promise<Record<string, unknown>> | null = null;
 let cachedSchedule: { payload: Record<string, unknown>; expiresAt: number } | null = null;
@@ -203,7 +220,7 @@ function normGroup(s: string): string {
   return s.replace(/\s+/g, '').toUpperCase().slice(0, 40);
 }
 
-export function parseScheduleHtml(html: string) {
+export function parseScheduleHtml(html: string, today = localIso(new Date())) {
   const doc = parse(html) as HtmlNode;
   const body = descendants(doc, 'body', 1)[0] ?? doc;
   const bodyText = stripTags(body, 200_000);
@@ -233,19 +250,45 @@ export function parseScheduleHtml(html: string) {
     }
   }
 
-  const tableHtml = descendants(body, 'table', 100).find(table => stripTags(table, 8192).includes('1 пара'));
-  if (!tableHtml) {
-    return { dateIso, dateText, weekdayText, bells: DEFAULT_BELLS, groups: {} };
+  // Read only rows owned by each timetable, not navigation or nested layout tables.
+  const tableSet=new Set(descendants(body,'table',100).filter(t=>descendants(t,'tr',250,'table').some(row=>(row.childNodes??[]).some(c=> /^(?:1\s*пара|пара\s*1)$/i.test(stripTags(c))))));
+  if(!tableSet.size) return {dateIso,dateText,weekdayText,bells:DEFAULT_BELLS,days:[],groups:Object.create(null) as Record<string,LessonSlot[]>};
+  const tables:{table:HtmlNode;heading:ReturnType<typeof sectionDate>}[]=[];
+  let preceding='';
+  const pending=[body];
+  while(pending.length){
+    const n=pending.pop()!;
+    if(tableSet.has(n)){
+      const matches=[...preceding.matchAll(/(?:на\s+)?(\d{1,2})\s+([а-яё]+)\s+(20\d{2})/gi)];
+      const h=matches.map(m=>sectionDate(m[1]+' '+m[2]+' '+m[3])).filter(Boolean).at(-1)??null;
+      tables.push({table:n,heading:h});preceding='';continue;
+    }
+    if(['script','style','template'].includes(n.tagName??''))continue;
+    if(n.nodeName==='#text')preceding=(preceding+' '+(n.value??'')).slice(-2000);
+    else for(let i=(n.childNodes??[]).length-1;i>=0;i--)pending.push(n.childNodes![i]);
   }
-
-  const rows = descendants(tableHtml, 'tr', 250, 'table');
   const bells: BellPeriod[] = [];
   let columnMetas: ColumnMeta[] = [];
-  const groups: Record<string, LessonSlot[]> = Object.create(null);
+  let groups: Record<string, LessonSlot[]> = Object.create(null);
+  const days: {dateIso:string;dateText:string;weekdayText:string;bells:BellPeriod[];groups:Record<string,LessonSlot[]>}[] = [];
+  let section: ReturnType<typeof sectionDate> = null;
+  const finish = () => {
+    const key = section ?? (tables.length===1 && dateIso ? {dateIso,dateText,weekdayText} : null);
+    if(key && Object.keys(groups).length){
+      const same=days.find(d=>d.dateIso===key.dateIso);
+      if(same) Object.assign(same.groups,groups);
+      else days.push({...key,bells:[...(bells.length?bells:DEFAULT_BELLS)],groups});
+    }
+    groups = Object.create(null);
+  };
   const dashRe = /^[-–—.\s]*$/;
 
-  for (const rowHtml of rows) {
+  for(const block of tables) {
+    section=block.heading; bells.length=0; columnMetas=[];
+    for (const rowHtml of descendants(block.table,'tr',250,'table')) {
     const cellMatches = (rowHtml.childNodes ?? []).filter(node => node.tagName === 'th' || node.tagName === 'td').slice(0, 30);
+    const markedDate = sectionDate(stripTags(cellMatches[0]));
+    if (markedDate) { finish(); section = markedDate; continue; }
     if (cellMatches.length < 2) continue;
 
     const firstCellText = stripTags(cellMatches[0]);
@@ -394,19 +437,19 @@ export function parseScheduleHtml(html: string) {
 
     groups[groupName] = slots;
   }
-
+  finish();
+  }
+  days.sort((a,b)=>a.dateIso.localeCompare(b.dateIso));
+  const selected = days.find(d=>d.dateIso === today) ?? days.find(d=>d.dateIso >= today) ?? days.at(-1);
   return {
-    dateIso,
-    dateText,
-    weekdayText,
-    bells: bells.length > 0 ? bells : DEFAULT_BELLS,
-    groups,
+    ...(selected ?? {dateIso,dateText,weekdayText,bells:bells.length ? bells : DEFAULT_BELLS,groups:Object.create(null) as Record<string,LessonSlot[]>}),
+    days,
   };
 }
 
-async function fetchSafeUpstreamHtml(): Promise<string> {
-  let currentUrl = UPSTREAM_URL;
-  const signal = AbortSignal.timeout(12000);
+async function fetchSafeUpstreamHtml(url = UPSTREAM_URL, timeout = 12000): Promise<string> {
+  let currentUrl = url;
+  const signal = AbortSignal.timeout(timeout);
   for (let hop = 0; hop <= 2; hop++) {
     const parsedUrl = new URL(currentUrl);
     if (parsedUrl.protocol !== 'https:' || parsedUrl.port || parsedUrl.username || parsedUrl.password || !ALLOWED_UPSTREAM_HOSTS.has(parsedUrl.hostname)) {
@@ -479,21 +522,49 @@ async function fetchSafeUpstreamHtml(): Promise<string> {
 }
 
 
+function readSession(): Promise<SessionState> {
+  const now=Date.now();
+  if (cachedSession && now-cachedSession.fetchedAtMs < SESSION_TTL_MS) return Promise.resolve({...cachedSession,status:'current'});
+  const fallback = (): SessionState => cachedSession && Date.now()-cachedSession.fetchedAtMs < 86_400_000
+    ? {...cachedSession,status:'stale'} : {calendar:null,status:'unavailable',fetchedAtMs:null};
+  if (now < retrySessionAt) return Promise.resolve(fallback());
+  if (!pendingSession) pendingSession=(async ():Promise<SessionState> => {
+    try {
+      const calendar=parseSessionCalendar(await fetchSafeUpstreamHtml(SESSION_URL,6500));
+      if (!calendar.groups.length || !calendar.events.length) throw Error('Empty session source');
+      cachedSession={calendar,fetchedAtMs:Date.now()};
+      return {...cachedSession,status:'current'};
+    } catch { retrySessionAt=Date.now()+60_000; return fallback(); }
+  })().finally(()=>{pendingSession=null});
+  return pendingSession;
+}
+
 export async function getSchedule(allowStale = false): Promise<Record<string, unknown>> {
   if (cachedSchedule && cachedSchedule.expiresAt > Date.now()) return cachedSchedule.payload;
   if (!pendingSchedule) {
     pendingSchedule = (async () => {
-      const parsed = parseScheduleHtml(await fetchSafeUpstreamHtml());
+      const [ordinary, session] = await Promise.all([fetchSafeUpstreamHtml().then(html=>parseScheduleHtml(html)).catch(()=>null),readSession()]);
+      if (!ordinary?.dateIso || !Object.keys(ordinary.groups).length) {
+        if(!session.calendar) throw new Error('Both schedules unavailable');
+        // Keep verified sessions usable even on a day without a regular timetable.
+        const last=cachedSchedule && Date.now()-cachedSchedule.expiresAt < 3600_000 ? cachedSchedule.payload : null;
+        return {...(last??{dateIso:null,dateText:'',weekdayText:'',groups:{},days:[],bells:[],fetchedAtMs:null}),session,ordinaryUnavailable:true,stale:true};
+      }
+      const parsed=ordinary;
       const now = Date.now();
-      const payload = { ...parsed, fetchedAtMs: now };
-      if (!parsed.dateIso) throw new Error('Schedule unavailable');
+      const payload = { ...parsed, session, fetchedAtMs: now, stale: false };
+      if (!parsed.dateIso || !Object.keys(parsed.groups).length) throw new Error('Schedule unavailable');
       cachedSchedule = { payload, expiresAt: now + CACHE_TTL_MS };
       return payload;
     })().finally(() => { pendingSchedule = null; });
   }
-  try { return await pendingSchedule; }
+  try {
+    const data=await pendingSchedule;
+    if(!allowStale && data.stale) throw new Error('Current ordinary timetable unavailable');
+    return data;
+  }
   catch (error) {
-    if (allowStale && cachedSchedule && Date.now() - cachedSchedule.expiresAt < 60 * 60 * 1000) return cachedSchedule.payload;
+    if (allowStale && cachedSchedule && Date.now() - cachedSchedule.expiresAt < 60 * 60 * 1000) return { ...cachedSchedule.payload, stale: true };
     throw error;
   }
 }
