@@ -176,10 +176,38 @@ export function formatMinutesRemaining(mins: number): string {
   return `${m} мин`;
 }
 
+export type OrdinaryCoverage='unpublished'|'incomplete'|'complete';
+export function isCompleteOrdinaryRow(slots:LessonSlot[]|undefined,bells:BellPeriod[]):boolean {
+  if(!Array.isArray(slots)||!slots.length||!Array.isArray(bells)||!bells.length)return false;
+  const pairs=new Set(slots.map(s=>s.pairNumber));
+  return pairs.size===slots.length && bells.every(b=>pairs.has(b.pairNumber)) &&
+    slots.every(s=>Number.isSafeInteger(s.pairNumber)&&s.pairNumber>=0&&!s.sourceIncomplete&&typeof s.isEmpty==='boolean'&&(s.isEmpty||Boolean(s.title?.trim())));
+}
+export function ordinaryTableCoverage(day:ScheduleData|null):OrdinaryCoverage {
+  if(!day)return 'unpublished';
+  if(day.ordinaryUnavailable || day.sourceIncomplete)return 'incomplete';
+  const rows=Object.values(day.groups);
+  if(!rows.length||!day.bells.length)return 'unpublished';
+  return rows.every(row=>isCompleteOrdinaryRow(row,day.bells))?'complete':'incomplete';
+}
+export function ordinaryRowCoverage(day:ScheduleData|null,slots:LessonSlot[]|undefined,coverage=ordinaryTableCoverage(day)):OrdinaryCoverage {
+  if(!day||coverage==='unpublished')return 'unpublished';
+  if(coverage==='incomplete')return 'incomplete';
+  return slots ? isCompleteOrdinaryRow(slots,day.bells)?'complete':'incomplete' : 'unpublished';
+}
+/** Presentation-only placeholders: missing cells are unknown, never a free period.
+ * Only fill gaps within an actually supplied row; never invent another group's row. */
+export function withUnpublishedSlots(day:ScheduleData|null,slots:LessonSlot[]|undefined):LessonSlot[] {
+  if(!day||!slots)return [];
+  const existing=new Set(slots.map(s=>s.pairNumber));
+  const missing=day.bells.filter(b=>!existing.has(b.pairNumber)).map(b=>({...b,title:'',teachers:[],details:[],room:'',building:'',rawRoom:'',isEmpty:true,isCustomTime:false,sourceIncomplete:true}));
+  return missing.length ? [...slots,...missing].sort((a,b)=>a.pairNumber-b.pairNumber) : slots;
+}
+
 export function getVisibleSlots(slots: LessonSlot[]): LessonSlot[] {
   let lastNonEmpty = -1;
   for (let i = slots.length - 1; i >= 0; i--) {
-    if (!slots[i].isEmpty) {
+    if (!slots[i].isEmpty || slots[i].sourceIncomplete) {
       lastNonEmpty = i;
       break;
     }
@@ -220,6 +248,13 @@ export function computeLiveStatus(
     };
   }
 
+  const coverage=ordinaryRowCoverage(schedule,groupSlots);
+  if(coverage!=='complete'||schedule.stale) {
+    return {kind:'UNKNOWN',label:coverage==='incomplete'?'Расписание опубликовано не полностью':schedule.stale?'Сохранённое расписание':'Расписание не опубликовано',
+      sublabel:coverage==='incomplete'?'Показаны только опубликованные сведения; текущие статусы не подтверждены':'Текущие статусы не подтверждены',
+      activePairNumber:null,nextPairNumber:null,progressPercent:0,isHalfBreak:false,breakTotalMinutes:0};
+  }
+
   if (!ignoreDateMismatch && schedule.dateIso) {
     if (schedule.dateIso > todayIso) {
       const count = groupSlots?.filter((s) => !s.isEmpty).length ?? 0;
@@ -248,7 +283,11 @@ export function computeLiveStatus(
     }
   }
 
-  const activeSlots = (groupSlots ?? []).filter((s) => !s.isEmpty);
+  const activeSlots = (groupSlots ?? []).filter((s) => !s.isEmpty && !s.sourceIncomplete);
+  if(!activeSlots.length) return {
+    kind:'FINISHED',label:'Занятий нет',sublabel:'В опубликованной таблице пар нет',activePairNumber:null,nextPairNumber:null,
+    progressPercent:0,isHalfBreak:false,breakTotalMinutes:0,
+  };
   const periods = (
     activeSlots.length > 0
       ? activeSlots.map((slot) => {
@@ -416,7 +455,7 @@ export function buildDirectoryIndex(schedule: ScheduleData | null): {
 
   for (const [group, slots] of Object.entries(schedule.groups)) {
     for (const slot of slots) {
-      if (slot.isEmpty) continue;
+      if (slot.isEmpty || slot.sourceIncomplete) continue;
       const inferredBld = inferBuilding(slot.room || slot.rawRoom, slot.building);
       const dirSlot: DirectorySlot = {
         pairNumber: slot.pairNumber,
@@ -480,11 +519,12 @@ export function buildTeacherSlots(schedule: ScheduleData | null, teacherName: st
   if (!schedule || !teacherName.trim()) return [];
   const key = teacherName.trim().toLowerCase();
   const bells = schedule.bells;
+  const incomplete=ordinaryTableCoverage(schedule)!=='complete';
 
   const byPair = new Map<number, Array<{ group: string; slot: LessonSlot }>>();
   for (const [group, slots] of Object.entries(schedule.groups)) {
     for (const slot of slots) {
-      if (slot.isEmpty) continue;
+      if (slot.isEmpty || slot.sourceIncomplete) continue;
       if (slot.teachers.some((t) => t.toLowerCase() === key)) {
         const arr = byPair.get(slot.pairNumber) ?? [];
         arr.push({ group, slot });
@@ -500,6 +540,7 @@ export function buildTeacherSlots(schedule: ScheduleData | null, teacherName: st
     const matches = byPair.get(pairNum) ?? [];
     if (matches.length === 0) {
       return {
+        ...(incomplete?{sourceIncomplete:true}:{}),
         pairNumber: pairNum,
         timeSpan: bell?.timeSpan ?? '',
         halves: bell?.halves ?? [],

@@ -13,3 +13,10 @@ export const PULL_DISTANCE=78;
 export function isConfirmedLiveDay(data:{dateIso:string|null;stale?:boolean;ordinaryUnavailable?:boolean;sourceIncomplete?:boolean}|null,today:string) {
   return !!data && data.dateIso===today && !data.stale && !data.ordinaryUnavailable && !data.sourceIncomplete;
 }
+
+/** The timer checks locally; HTTP attempts are bounded and based on the actual
+ * server snapshot age, not just the time the client last read a cached reply. */
+export function shouldRefreshVisibleSchedule(now:number,lastAttempt:number,lastFreshStamp:number|null,targetAge:number,visible:boolean,online:boolean):boolean {
+  return visible&&online&&now-lastAttempt>=120_000&&
+    (lastFreshStamp===null||now-lastFreshStamp>=targetAge);
+}

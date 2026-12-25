@@ -43,6 +43,7 @@ import {
   getInnerBreak,
   getRoomNavHint,
   getVisibleSlots,
+  ordinaryRowCoverage, ordinaryTableCoverage, withUnpublishedSlots,
   parseSpanMinutes,
   ScheduleData,
   slotsFingerprint,
@@ -61,7 +62,7 @@ import { DateRail, SectionNav, SwipeDay, type AppTab } from './ScheduleMotion';
 import './scheduleMotion.css';
 import { ExpandPanel, WeeklySchedule, PullRefresh } from './DayPanels';
 import './dayInteractions.css';
-import { isConfirmedLiveDay } from './dayInteractions';
+import { isConfirmedLiveDay, shouldRefreshVisibleSchedule } from './dayInteractions';
 import { searchDirectory, canTrackGroupDay, compareConfirmedSlots, roomAvailability, canShowFreeRoomList, verifiedFreeRooms } from './lib/kgkInsights';
 import {roomKey,buildingKey} from './lib/roomIdentity';
 import {isScheduleData,ownGroupSlots,safeGroupName,validDiffStore,type VerifiedDiffRecord} from './scheduleValidation';
@@ -221,6 +222,7 @@ export default function App() {
   const { notifySupported, notifyEnabled, noticeHint, clearNoticeHint, toggleNotifications } =
     useScheduleNotifications();
   const lastPollAtRef = useRef<number>(Date.now());
+  const lastFreshStampRef=useRef<number|null>(null);
 
   // Custom background photo state
   const {
@@ -249,6 +251,7 @@ export default function App() {
     setSchedule(data);
     setIsCachedFallback(Boolean(data.stale) || !navigator.onLine || !data.fetchedAtMs || Date.now()-data.fetchedAtMs > 300_000);
     lastPollAtRef.current = Date.now();
+    if(!data.stale&&!data.ordinaryUnavailable&&typeof data.fetchedAtMs==='number'&&Date.now()-data.fetchedAtMs<300_000&&data.fetchedAtMs-Date.now()<=60_000) lastFreshStampRef.current=data.fetchedAtMs;
     try {
       localStorage.setItem('kgk_cached_schedule', JSON.stringify(data));
     } catch {
@@ -277,6 +280,7 @@ export default function App() {
     async (silent = false) => {
       if (requestInFlight.current) return;
       requestInFlight.current = true;
+      lastPollAtRef.current = Date.now(); // attempts too: repeated focus after failure must not hammer the source
       if (!silent) {
         setLoading(true);
         setError('');
@@ -337,31 +341,33 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // Periodic background refresh for open Web/PWA tabs (every 10 min + on tab focus if stale)
+  // Visible and connected tabs only; jitter spreads refreshes over the
+  // server's existing 2-minute cache, and requestInFlight coalesces local attempts.
   useEffect(() => {
-    const pollId = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        loadSchedule(true);
-      }
-    }, 10 * 60 * 1000);
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastPollAtRef.current > 3 * 60 * 1000) {
-        loadSchedule(true);
-      }
+    const canPoll=()=>document.visibilityState==='visible' && navigator.onLine;
+    let timer:number|undefined,reconnectTimer:number|undefined;
+    const minElapsed=()=>Date.now()-lastPollAtRef.current;
+    const poll=()=>{
+      if(shouldRefreshVisibleSchedule(Date.now(),lastPollAtRef.current,lastFreshStampRef.current,targetAge,document.visibilityState==='visible',navigator.onLine))void loadSchedule(true);
+      timer=window.setTimeout(poll,12_000+Math.round(Math.random()*4_000));
     };
-    const onOffline=()=>setIsCachedFallback(true);
-    const onOnline=()=>{void loadSchedule(true);};
+    const targetAge=225_000+Math.round(Math.random()*20_000);
+    timer=window.setTimeout(poll,12_000+Math.round(Math.random()*4_000));
+    const onVisibility=()=>{if(shouldRefreshVisibleSchedule(Date.now(),lastPollAtRef.current,lastFreshStampRef.current,180_000,document.visibilityState==='visible',navigator.onLine))void loadSchedule(true);};
+    const onOffline=()=>{setIsCachedFallback(true);window.clearTimeout(reconnectTimer);};
+    const onOnline=()=>{
+      window.clearTimeout(reconnectTimer);
+      if(canPoll())reconnectTimer=window.setTimeout(()=>{if(canPoll()&&minElapsed()>=9_000)void loadSchedule(true);},Math.max(1_000,10_000-minElapsed()));
+    };
     window.addEventListener('offline',onOffline);
     window.addEventListener('online',onOnline);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      clearInterval(pollId);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('offline',onOffline);
-      window.removeEventListener('online',onOnline);
+    document.addEventListener('visibilitychange',onVisibility);
+    return ()=>{
+      window.clearTimeout(timer);window.clearTimeout(reconnectTimer);
+      document.removeEventListener('visibilitychange',onVisibility);
+      window.removeEventListener('offline',onOffline);window.removeEventListener('online',onOnline);
     };
-  }, [loadSchedule]);
+  },[loadSchedule]);
 
   useEffect(() => {
     if(safeGroupName(selectedGroup)) localStorage.setItem('kgk_group',selectedGroup!);
@@ -582,6 +588,7 @@ export default function App() {
 
   const allGroups = useMemo(() => publishedGroups(payload), [payload]);
   const directory = useMemo(() => buildDirectoryIndex(schedule), [schedule]);
+  useEffect(()=>{setSelectedDirEntry(entry=>entry ? (entry.isTeacher?directory.teachers:directory.rooms).find(current=>current.id===entry.id)??null : null);},[directory]);
   const allTeachers = useMemo(() => directory.teachers.map((t) => t.name), [directory.teachers]);
 
   const activeGroup = selectedGroup ?? (allGroups.length===1 ? allGroups[0] : null);
@@ -606,8 +613,10 @@ export default function App() {
     return ownGroupSlots(schedule.groups,activeGroup);
   }, [schedule, isTeacherMode, activeTeacher, activeGroup]);
 
-  const visibleSlots = useMemo(() => (rawSlots ? getVisibleSlots(rawSlots) : []), [rawSlots]);
-  const activeLessons = useMemo(() => visibleSlots.filter((s) => !s.isEmpty), [visibleSlots]);
+  const tableCoverage=useMemo(()=>ordinaryTableCoverage(schedule),[schedule]);
+  const coverage=useMemo(()=>isTeacherMode?tableCoverage:ordinaryRowCoverage(schedule,rawSlots,tableCoverage),[isTeacherMode,tableCoverage,schedule,rawSlots]);
+  const visibleSlots=useMemo(()=>{const entries=withUnpublishedSlots(schedule,rawSlots);return coverage==='incomplete'?entries:getVisibleSlots(entries);},[schedule,rawSlots,coverage]);
+  const activeLessons=useMemo(()=>visibleSlots.filter(s=>!s.isEmpty&&!s.sourceIncomplete),[visibleSlots]);
 
   const teacherGroupCount = useMemo(
     () => (isTeacherMode ? new Set(activeLessons.flatMap((s) => s.groups ?? [])).size : 0),
@@ -734,7 +743,9 @@ export default function App() {
   const realNowMins=h*60+m;
   const effectiveNowMins = viewDate===todayIso ? simMinutes ?? realNowMins : realNowMins;
   const isSimulated = simMinutes !== null && viewDate===todayIso;
-  const isToday = isConfirmedLiveDay(schedule,todayIso);
+  const confirmedDay=isConfirmedLiveDay(schedule,todayIso);
+  const isToday=confirmedDay&&coverage==='complete';
+  const isBellsToday=confirmedDay&&tableCoverage==='complete';
 
   const liveStatus = useMemo(
     () => computeLiveStatus(schedule, rawSlots, todayIso, effectiveNowMins, false),
@@ -753,7 +764,7 @@ export default function App() {
       const pLabel = formatPairTitle(l.pairNumber, l.label);
       return `${pLabel} (${l.timeSpan}) · ${l.title}${meta ? ` (${meta})` : ''}`;
     });
-    copyText('day_schedule', [header, ...lines].join('\n'));
+    copyText('day_schedule', [header,...(coverage==='incomplete'?['Данные опубликованы не полностью.']:[]), ...lines].join('\n'));
   };
 
   useEffect(()=>{
@@ -887,7 +898,7 @@ export default function App() {
     ? lessonSpans.find((x) => effectiveNowMins >= x.span[0] && effectiveNowMins < x.span[1])
     : undefined;
   const upcoming = isLiveDay ? lessonSpans.find((x) => effectiveNowMins < x.span[0]) : undefined;
-  const focus = current ?? upcoming ?? (liveStatus.kind === 'FUTURE_DAY' ? lessonSpans[0] : undefined);
+  const focus = current ?? upcoming ?? (coverage==='complete' && liveStatus.kind === 'FUTURE_DAY' ? lessonSpans[0] : undefined);
   const focusIndex = focus ? visibleSlots.indexOf(focus.slot) : -1;
   const beforeFocus = focusIndex > 0 ? visibleSlots[focusIndex - 1] : null;
   const focusHint = focus
@@ -1129,11 +1140,12 @@ export default function App() {
               )}
 
               {payload && <WeeklySchedule selected={viewDate} available={railDates} payload={{...payload,stale:!!schedule.stale}} group={isTeacherMode?null:activeGroup} teacher={isTeacherMode?activeTeacher:null} onDate={pickDate} />}
+              {coverage==='incomplete'&&<p className="kgk-data-notice card px-3 py-2 text-sm" role="status">Расписание опубликовано не полностью. Неизвестные пары и текущие статусы не подтверждены.</p>}
               {activeLessons.length>0 && <section className="hero" aria-label="Учебный день">
                 <AnimatedContours />
                 <div className="relative">
                   <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="font-semibold">{!isToday && schedule.dateIso===todayIso ? 'Сохранённое расписание' : focus ? liveStatus.label : liveStatus.kind === 'FINISHED' ? 'Пары закончились' : liveStatus.label}</span>
+                    <span className="font-semibold">{coverage==='incomplete'?'Неполное расписание':!isToday && schedule.dateIso===todayIso ? 'Сохранённое расписание' : focus ? liveStatus.label : liveStatus.kind === 'FINISHED' ? 'Пары закончились' : liveStatus.label}</span>
                     {isToday && <span className="hero-clock tabular-nums">{clockStr}</span>}
                   </div>
 
@@ -1144,13 +1156,13 @@ export default function App() {
                       </div>
                       <div className="mt-1.5 text-sm hero-mute">{countdown.caption}</div>
                     </div>
-                  ) : liveStatus.kind === 'FUTURE_DAY' && firstTime ? (
+                  ) : coverage==='complete' && liveStatus.kind === 'FUTURE_DAY' && firstTime ? (
                     <div className="mt-3">
                       <div className="font-display hero-time font-semibold leading-none tabular-nums">{firstTime}</div>
                       <div className="mt-1.5 text-sm hero-mute">начало первой пары</div>
                     </div>
                   ) : (
-                    <p className="mt-3 pr-10 text-base hero-mute">{activeLessons.length ? !isToday && schedule.dateIso===todayIso ? 'Текущие статусы не подтверждены — обновите данные' : liveStatus.sublabel : 'В этот день занятий нет'}</p>
+                    <p className="mt-3 pr-10 text-base hero-mute">{coverage==='incomplete'?'Показаны только опубликованные пары; текущие статусы не подтверждены':activeLessons.length ? !isToday && schedule.dateIso===todayIso ? 'Текущие статусы не подтверждены — обновите данные' : liveStatus.sublabel : 'В этот день занятий нет'}</p>
                   )}
 
                   {focus && (
@@ -1195,7 +1207,7 @@ export default function App() {
               {visibleSlots.length === 0 ? (
                 <div className="card p-6 text-center">
                   <Coffee className="mx-auto h-7 w-7 text-green" />
-                  <p className="mt-2 font-semibold">{!currentEntity ? 'Выберите свою группу' : rawSlots?.length ? 'В опубликованной таблице пар нет' : 'Обычные пары не опубликованы'}</p>
+                  <p className="mt-2 font-semibold">{!currentEntity ? 'Выберите свою группу' : coverage==='incomplete' ? 'Данные расписания неполные' : coverage==='complete' ? 'В опубликованной таблице пар нет' : 'Обычные пары не опубликованы'}</p>
                   <p className="mt-1 text-sm text-mute">
                     {currentEntity ? currentEntity+' · '+schedule.dateText+'. Проверьте сессию и практику отдельно.' : 'Покажем только ваше расписание, без пар других групп.'}
                   </p>
@@ -1205,15 +1217,15 @@ export default function App() {
                 <ol className="timeline" aria-label="Расписание пар">
                   <li role="presentation" className="mb-3 flex items-center justify-between">
                     <h2 className="text-xl font-bold tracking-tight">Расписание</h2>
-                    <span className="text-sm font-medium text-mute">Всего пар · {activeLessons.length}</span>
+                    <span className="text-sm font-medium text-mute">{coverage==='incomplete'?'Опубликовано':'Всего пар'} · {activeLessons.length}</span>
                   </li>
                   {visibleSlots.map((slot, idx) => {
                     const prevSlot = idx > 0 ? visibleSlots[idx - 1] : null;
                     const gap = prevSlot ? computeBreakBetween(prevSlot.timeSpan, slot.timeSpan) : null;
                     const isBreakNow = gap ? isToday && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1] : false;
-                    const transition = computeCampusTransition(prevSlot, slot, gap?.[2] ?? null);
+                    const transition = coverage==='complete'?computeCampusTransition(prevSlot, slot, gap?.[2] ?? null):null;
                     const span = parseSpanMinutes(slot.timeSpan);
-                    const isNow = !slot.isEmpty && current?.slot === slot;
+                    const isNow = !slot.isEmpty && !slot.sourceIncomplete && current?.slot === slot;
                     const isNext = !current && upcoming?.slot === slot;
                     const isPast = isToday && span !== null && effectiveNowMins >= span[1];
                     const inner = getInnerBreak(slot.halves);
@@ -1240,9 +1252,13 @@ export default function App() {
                             <div className="text-xs text-mute">{end}</div>
                           </div>
 
-                          {slot.isEmpty ? (
+                          {slot.sourceIncomplete ? (
+                            <div className="min-w-0 flex-1 rounded-xl border border-dashed border-line px-4 py-3 text-sm text-mute" data-unknown-slot="true">
+                              <strong className="block text-ink">{formatPairTitle(slot.pairNumber,slot.label)}</strong>Данные пары не подтверждены
+                            </div>
+                          ) : slot.isEmpty ? (
                             <div className="min-w-0 flex-1 rounded-2xl border border-dashed border-line px-4 py-3.5 text-sm text-mute">
-                              <span className="flex items-center gap-2"><Coffee className="h-4 w-4" />Окно, {formatPairTitle(slot.pairNumber, slot.label)}</span>
+                              <span className="flex items-center gap-2"><Coffee className="h-4 w-4" />{coverage==='complete'?'Окно':'Пустая ячейка в таблице'}, {formatPairTitle(slot.pairNumber, slot.label)}</span>
                               {diff && <span className="mt-1 block text-alert">{diff.summary}</span>}
                             </div>
                           ) : (
@@ -1289,7 +1305,8 @@ export default function App() {
                 {!groupEvents.length && !sessionNote && <p className="mt-2 text-sm">Нет опубликованных здесь сведений на эту дату или позже.</p>}
                 <a className="mt-2 inline-block underline text-sm" href={sessionUrl} target="_blank" rel="noreferrer">Расписание сессии колледжа</a>
               </section>}
-              {isTeacherMode && teacherSession && viewDate===todayIso && (
+              {isTeacherMode && teacherSession && viewDate===todayIso && !isToday && <p className="card p-3 text-sm text-mute">Сообщения преподавателя доступны после загрузки полного актуального расписания на сегодня.</p>}
+              {isTeacherMode && teacherSession && isToday && (
                 <section className="card p-4">
                   <h2 className="font-semibold">Сообщить группе</h2>
                   <p className="mt-0.5 text-[13px] text-mute">Вы вошли как {teacherSession.teacher} — писать можно только группам своих пар.</p>
@@ -1349,7 +1366,9 @@ export default function App() {
                     <h2 className="mb-2 font-semibold">{crs ? `${crs} курс` : 'Другие'}</h2>
                     <div className="grid grid-cols-2 gap-2.5">
                       {list.map((g) => {
-                        const lessons = (schedule?.groups[g] ?? []).filter((s) => !s.isEmpty);
+                        const groupRow=schedule?ownGroupSlots(schedule.groups,g):undefined;
+                        const groupCoverage=ordinaryRowCoverage(schedule,groupRow,tableCoverage);
+                        const lessons=(groupRow??[]).filter(s=>!s.isEmpty&&!s.sourceIncomplete);
                         const isFav = favoriteGroups.includes(g);
                         return (
                           <div key={g} className={`card relative ${g === activeGroup ? 'card-now' : ''}`}>
@@ -1359,7 +1378,7 @@ export default function App() {
                             >
                               <span className="block truncate pr-7 text-[17px] font-semibold">{g}</span>
                               <span className="mt-1 block text-[13px] text-mute">
-                                {lessons.length ? `Пар: ${lessons.length}, с ${lessons[0].timeSpan.split('–')[0]}` : 'Нет обычных пар в таблице'}
+                                {lessons.length ? `${groupCoverage==='complete'?'Пар':'Опубликовано пар'}: ${lessons.length}, с ${lessons[0].timeSpan.split('–')[0]}${groupCoverage==='incomplete'?' · данные неполные':''}` : groupCoverage==='complete'?'Нет обычных пар в таблице':groupCoverage==='incomplete'?'Данные неполные':'Обычные пары не опубликованы'}
                               </span>
                             </button>
                             <button onClick={() => toggleFavorite(g)} className="icon-btn absolute right-0.5 top-1" aria-label="Избранное" aria-pressed={isFav}>
@@ -1432,7 +1451,7 @@ export default function App() {
                               <span className="avatar"><Icon className="h-4 w-4" /></span>
                               <span className="min-w-0 flex-1">
                                 <span className="kgk-result-name">{e.name}{!e.isTeacher && e.building && !e.name.includes(e.building) ? ' · '+e.building:''}</span>
-                                <span className="kgk-result-meta">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ') || 'нет в таблице'}</span>
+                                <span className="kgk-result-meta">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ') || (tableCoverage==='complete'?'нет в таблице':'данные не подтверждены')}</span>
                                 {!e.isTeacher && <span className="kgk-room-countdown">Сейчас: {roomAvailability(schedule,e.name,e.building,nowDate).label}</span>}
                               </span>
                               <ArrowRight className="h-4 w-4 text-mute" />
@@ -1454,11 +1473,11 @@ export default function App() {
               <ol className="card mt-3 overflow-hidden">
                 {(schedule?.bells ?? []).map((bell, idx, arr) => {
                   const span = parseSpanMinutes(bell.timeSpan);
-                  const active = isToday && span ? effectiveNowMins >= span[0] && effectiveNowMins < span[1] : false;
+                  const active = isBellsToday && span ? effectiveNowMins >= span[0] && effectiveNowMins < span[1] : false;
                   const inner = getInnerBreak(bell.halves);
                   const next = arr[idx + 1];
                   const gap = next ? computeBreakBetween(bell.timeSpan, next.timeSpan) : null;
-                  const gapNow = isToday && gap !== null && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1];
+                  const gapNow = isBellsToday && gap !== null && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1];
                   return (
                     <li key={`${bell.pairNumber}-${idx}`}>
                       <div className={`flex items-center gap-4 px-4 py-3.5 ${active ? 'bg-green-soft' : ''}`}>
@@ -1510,7 +1529,7 @@ export default function App() {
                     <div className="text-xs text-mute">{formatPairCode(bell.pairNumber, bell.label).replace(/^0/, '')}{bell.pairNumber ? ' пара' : ''}</div>
                   </div>
                   {matches.length === 0 ? (
-                    <span className="text-sm text-mute">{exams.length ? 'Сессия: '+exams.map(e=>e.group+(e.start?' с '+e.start:'')).join(', ')+'; проверьте время окончания' : selectedDirEntry.isTeacher ? 'Нет обычных пар в таблице' : verifiedFreeRooms(schedule,bell.pairNumber,nowDate).some(r=>roomKey(r.room)===roomKey(selectedDirEntry!.name)&&buildingKey(r.building)===buildingKey(selectedDirEntry!.building)) ? 'Нет занятий в опубликованных данных' : 'Занятость не подтверждена'}</span>
+                    <span className="text-sm text-mute">{exams.length ? 'Сессия: '+exams.map(e=>e.group+(e.start?' с '+e.start:'')).join(', ')+'; проверьте время окончания' : selectedDirEntry.isTeacher ? tableCoverage==='complete'&&!schedule?.stale?'Нет обычных пар в таблице':'Занятость не подтверждена' : verifiedFreeRooms(schedule,bell.pairNumber,nowDate).some(r=>roomKey(r.room)===roomKey(selectedDirEntry!.name)&&buildingKey(r.building)===buildingKey(selectedDirEntry!.building)) ? 'Нет занятий в опубликованных данных' : 'Занятость не подтверждена'}</span>
                   ) : (
                     <div className="flex-1 space-y-2">
                       {matches.map((m, i) => (

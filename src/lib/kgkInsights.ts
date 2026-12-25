@@ -1,6 +1,6 @@
 import {roomKey, buildingKey, explicitBuilding} from './roomIdentity.js';
 import {
-  collegeIso, computeScheduleDiff, formatMinutesToTime, formatPairTitle, parseSpanMinutes, parseTimeToMinutes,
+  collegeIso, computeScheduleDiff, formatMinutesToTime, formatPairTitle, parseSpanMinutes, parseTimeToMinutes, isCompleteOrdinaryRow, ordinaryTableCoverage,
   type CompactSlotSnapshot, type DirectoryEntry, type LessonSlot, type ScheduleData,
   type ScheduleDiffResult, type SlotDiff,
 } from '../scheduleHelpers.js';
@@ -48,15 +48,9 @@ export function searchDirectory(query:string,groups:readonly string[],directory:
     .slice(0,Math.min(100,limit)).map(x=>x.hit);
 }
 
-const rowComplete=(slots:LessonSlot[]|undefined,bells:ScheduleData['bells'])=>{
-  if(!Array.isArray(slots)||!slots.length||!Array.isArray(bells)||!bells.length)return false;
-  const pairs=new Set(slots.map(s=>s.pairNumber));
-  return pairs.size===slots.length && bells.every(b=>pairs.has(b.pairNumber)) &&
-    slots.every(s=>Number.isSafeInteger(s.pairNumber)&&s.pairNumber>=0&&!s.sourceIncomplete&&typeof s.isEmpty==='boolean'&&(s.isEmpty||Boolean(s.title?.trim())));
-};
 export function canTrackGroupDay(s:ScheduleData|null,group:string|null,viewDate:string,nowMs=Date.now()):boolean {
   return !!s && !!group && /^\d{4}-\d\d-\d\d$/.test(viewDate) && s.dateIso===viewDate && !s.stale && !s.ordinaryUnavailable &&
-    !s.sourceIncomplete && fresh(s.fetchedAtMs,nowMs,FRESH_PAIRS) && Object.hasOwn(s.groups,group) && rowComplete(s.groups[group],s.bells);
+    !s.sourceIncomplete && fresh(s.fetchedAtMs,nowMs,FRESH_PAIRS) && Object.hasOwn(s.groups,group) && ordinaryTableCoverage(s)==='complete'&&isCompleteOrdinaryRow(s.groups[group],s.bells);
 }
 
 // Only when BOTH publications include the same pair cell can it be called removed/added.
@@ -105,7 +99,7 @@ export function canShowFreeRoomList(s:ScheduleData|null,now:Date):boolean {
   if(!s?.dateIso||s.stale||s.ordinaryUnavailable||s.sourceIncomplete||!s.session?.calendar||s.session.status!=='current'
      ||!fresh(s.fetchedAtMs,now.getTime(),FRESH_PAIRS)||!fresh(s.session.fetchedAtMs,now.getTime(),FRESH_SESSION))return false;
   const rows=Object.values(s.groups);
-  if(!rows.length||!rows.every(row=>rowComplete(row,s.bells)))return false;
+  if(!rows.length||!rows.every(row=>isCompleteOrdinaryRow(row,s.bells)))return false;
   // A published class with an unknown room/time can invalidate a vacancy claim.
   if(rows.some(row=>row.some(slot=>!slot.isEmpty&&(!roomKey(slot.room||slot.rawRoom)||!span(slot.timeSpan)))))return false;
   return !s.session.calendar.events.some(e=>e.dateIso===s.dateIso&&!roomKey(e.room||''));
@@ -164,4 +158,3 @@ export function roomAvailability(s:ScheduleData|null,room:string,building:string
   const remaining=nearest.start-min;
   return {kind:'free-until',label:'По расписанию свободна до '+formatMinutesToTime(nearest.start)+' · '+remaining+' мин',minutes:remaining};
 }
-

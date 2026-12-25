@@ -1,6 +1,6 @@
 import React,{useEffect,useId,useRef,useState,type ReactNode,type RefObject} from 'react';
 import {ChevronDown,ArrowDown,RefreshCw,CalendarDays} from 'lucide-react';
-import {buildTeacherSlots,displayDate, type ScheduleData} from './scheduleHelpers';
+import {buildTeacherSlots,displayDate, ordinaryRowCoverage, ordinaryTableCoverage, type ScheduleData} from './scheduleHelpers';
 import {weekDates,pullIntent,PULL_DISTANCE} from './dayInteractions';
 import {ownGroupSlots} from './scheduleValidation';
 
@@ -27,10 +27,14 @@ export function WeeklySchedule({selected,available,payload,group,teacher,onDate}
       {dates.map(date=>{
         const day=payload.days?.find(d=>d.dateIso===date)??(payload.dateIso===date?payload:null);
         const session=(payload.session?.calendar?.events??[]).filter(e=>e.dateIso===date && group && e.group===group);
-        const slots=!day?undefined:teacher?buildTeacherSlots({...payload,...day},teacher):ownGroupSlots(day.groups,group);
-        const lessons=slots?.filter(l=>!l.isEmpty)??[];
+        const dayData=day?{...payload,...day,sourceIncomplete:!!day.sourceIncomplete}:null;
+        const slots=!dayData?undefined:teacher?buildTeacherSlots(dayData,teacher):ownGroupSlots(dayData.groups,group);
+        const coverage=teacher?ordinaryTableCoverage(dayData):ordinaryRowCoverage(dayData,slots);
+        const lessons=slots?.filter(l=>!l.isEmpty&&!l.sourceIncomplete)??[];
         const exists=available.includes(date);
-        let description=lessons.length?lessons.length+' пар · '+lessons.map(l=>l.title).join(', '):slots?.length && day && !day.sourceIncomplete && day.bells.every(b=>slots.some(slot=>slot.pairNumber===b.pairNumber)) && slots.every(s=>!s.sourceIncomplete) && !teacher?'Нет пар в опубликованной таблице':'Нет опубликованных обычных пар';
+        let description=lessons.length
+          ? (coverage==='incomplete'?'Опубликовано: ':'')+lessons.length+' пар · '+lessons.map(l=>l.title).join(', ')+(coverage==='incomplete'?' · Данные неполные':'')
+          : coverage==='complete'?'Нет пар в опубликованной таблице':coverage==='incomplete'?'Данные на день неполные':'Нет опубликованных обычных пар';
         if(session.length) description+=' · Сессия: '+session.map(s=>s.title).join(', ');
         if(payload.stale || payload.ordinaryUnavailable) description+=' · сохранённые данные';
         return <button type="button" key={date} disabled={!exists} aria-current={date===selected?'date':undefined} className="kgk-week-day" onClick={()=>onDate(date)}>
