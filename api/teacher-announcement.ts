@@ -1,15 +1,15 @@
 import * as webpush from 'web-push';
-import { getTeacherSession, normalizeGroupName, normalizeTeacherName } from '../server/teacherAuth.js';
+import { getTeacherSession, normalizeGroupName } from '../server/teacherAuth.js';
 import { clientIp, consumeLocalLimit, isSameOrigin, readBody, type RequestLike } from '../server/requestSecurity.js';
 import { consumeLimit, equalFilter, filteredPath, supabaseFetch } from '../server/supabase.js';
 import { validateSubscription, validGroup } from '../server/pushSecurity.js';
 import { getSchedule } from '../server/scheduleService.js';
+import {announcementGroupForToday} from '../server/announcementEligibility.js';
 
 interface ResponseLike {
   setHeader: (name: string, value: string) => void;
   status: (code: number) => { json: (data: unknown) => void };
 }
-interface LessonSlot { pairNumber?: number; isEmpty?: boolean; teachers?: string[]; }
 interface Row { endpoint: string; updated_at: string; subscription: unknown; }
 
 export default async function handler(req: RequestLike, res: ResponseLike) {
@@ -47,12 +47,9 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
       res.status(429).json({ error: 'Слишком много сообщений. Попробуйте позже.' });
       return;
     }
-    const schedule = await getSchedule() as { groups: Record<string, LessonSlot[]> };
-    const group = Object.keys(schedule.groups).find(name => normalizeGroupName(name) === normalizeGroupName(groupInput));
-    const lesson = group && schedule.groups[group].find(slot =>
-      slot.pairNumber === pair && !slot.isEmpty && slot.teachers?.some(name => normalizeTeacherName(name) === normalizeTeacherName(session.teacher)),
-    );
-    if (!group || !validGroup(group) || !lesson) {
+    const schedule = await getSchedule();
+    const group=announcementGroupForToday(schedule,session.teacher,groupInput,pair);
+    if (!group) {
       res.status(403).json({ error: 'У вас нет такой пары с выбранной группой в актуальном расписании.' });
       return;
     }

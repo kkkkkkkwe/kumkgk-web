@@ -2,6 +2,7 @@ import React,{useEffect,useId,useRef,useState,type ReactNode,type RefObject} fro
 import {ChevronDown,ArrowDown,RefreshCw,CalendarDays} from 'lucide-react';
 import {buildTeacherSlots,displayDate, type ScheduleData} from './scheduleHelpers';
 import {weekDates,pullIntent,PULL_DISTANCE} from './dayInteractions';
+import {ownGroupSlots} from './scheduleValidation';
 
 export function ExpandPanel({children,title,meta,initial=false,className=''}:{children:ReactNode;title:ReactNode;meta?:ReactNode;initial?:boolean;className?:string}) {
   const [open,setOpen]=useState(initial);
@@ -26,10 +27,10 @@ export function WeeklySchedule({selected,available,payload,group,teacher,onDate}
       {dates.map(date=>{
         const day=payload.days?.find(d=>d.dateIso===date)??(payload.dateIso===date?payload:null);
         const session=(payload.session?.calendar?.events??[]).filter(e=>e.dateIso===date && group && e.group===group);
-        const slots=!day?undefined:teacher?buildTeacherSlots({...payload,...day},teacher):group?day.groups[group]:undefined;
+        const slots=!day?undefined:teacher?buildTeacherSlots({...payload,...day},teacher):ownGroupSlots(day.groups,group);
         const lessons=slots?.filter(l=>!l.isEmpty)??[];
         const exists=available.includes(date);
-        let description=lessons.length?lessons.length+' пар · '+lessons.map(l=>l.title).join(', '):slots?.length && slots.every(s=>!s.sourceIncomplete) && !teacher?'Нет пар в опубликованной таблице':'Нет опубликованных обычных пар';
+        let description=lessons.length?lessons.length+' пар · '+lessons.map(l=>l.title).join(', '):slots?.length && day && !day.sourceIncomplete && day.bells.every(b=>slots.some(slot=>slot.pairNumber===b.pairNumber)) && slots.every(s=>!s.sourceIncomplete) && !teacher?'Нет пар в опубликованной таблице':'Нет опубликованных обычных пар';
         if(session.length) description+=' · Сессия: '+session.map(s=>s.title).join(', ');
         if(payload.stale || payload.ordinaryUnavailable) description+=' · сохранённые данные';
         return <button type="button" key={date} disabled={!exists} aria-current={date===selected?'date':undefined} className="kgk-week-day" onClick={()=>onDate(date)}>

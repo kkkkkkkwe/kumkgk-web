@@ -64,6 +64,7 @@ import './dayInteractions.css';
 import { isConfirmedLiveDay } from './dayInteractions';
 import { searchDirectory, canTrackGroupDay, compareConfirmedSlots, roomAvailability, canShowFreeRoomList, verifiedFreeRooms } from './lib/kgkInsights';
 import {roomKey,buildingKey} from './lib/roomIdentity';
+import {isScheduleData,ownGroupSlots,safeGroupName,validDiffStore,type VerifiedDiffRecord} from './scheduleValidation';
 type DirFilter = 'ALL' | 'GROUPS' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
 
 function normGroup(s: string) {
@@ -113,60 +114,22 @@ function readNotesMap(key: string): Record<string, string> {
 
 function readCachedSchedule(key: string): ScheduleData | null {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      Array.isArray(parsed) ||
-      !('groups' in parsed) ||
-      !('bells' in parsed)
-    ) {
-      return null;
-    }
-    const candidate = parsed as ScheduleData;
-    if (!candidate.groups || typeof candidate.groups !== 'object' || !Array.isArray(candidate.bells)) {
-      return null;
-    }
-    return candidate;
-  } catch {
-    return null;
-  }
+    const raw=localStorage.getItem(key);
+    if(!raw)return null;
+    const candidate:unknown=JSON.parse(raw);
+    return isScheduleData(candidate)?candidate:null;
+  } catch { return null; }
 }
 
-interface DiffSnapshotRecord {
-  prevSlots: CompactSlotSnapshot[] | null;
-  currSlots: CompactSlotSnapshot[];
-  dismissed: boolean;
-}
+type DiffSnapshotRecord=VerifiedDiffRecord;
 
 const DIFF_STORE_KEY = 'kgk_diff_store_v2';
 const LAST_SEEN_DATE_KEY = 'kgk_last_seen_date';
 const LAST_NOTIFIED_SIG_KEY = 'kgk_last_notified_sig_v2';
 
 function readDiffStore(): Record<string, DiffSnapshotRecord> {
-  try {
-    const raw = localStorage.getItem(DIFF_STORE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, DiffSnapshotRecord> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-      if (!v || typeof v !== 'object' || !Array.isArray((v as DiffSnapshotRecord).currSlots)) continue;
-      out[k.slice(0, 140)] = {
-        prevSlots: Array.isArray((v as DiffSnapshotRecord).prevSlots)
-          ? (v as DiffSnapshotRecord).prevSlots
-          : null,
-        currSlots: (v as DiffSnapshotRecord).currSlots,
-        dismissed: Boolean((v as DiffSnapshotRecord).dismissed),
-      };
-    }
-    return out;
-  } catch {
-    return {};
-  }
+  try { return validDiffStore(JSON.parse(localStorage.getItem(DIFF_STORE_KEY)??'null')); }
+  catch { return {}; }
 }
 
 function writeDiffStore(store: Record<string, DiffSnapshotRecord>) {
@@ -208,10 +171,10 @@ export default function App() {
   const [pushSavedGroup, setPushSavedGroup] = useState<string>(() => localStorage.getItem('kgk_push_group') || '');
   const [selectedGroup, setSelectedGroup] = useState<string | null>(() => {
     const fromNotification = new URLSearchParams(window.location.search).get('group');
-    return fromNotification || localStorage.getItem('kgk_group');
+    return safeGroupName(fromNotification) ?? safeGroupName(localStorage.getItem('kgk_group'));
   });
   const [selectedTeacher, setSelectedTeacher] = useState<string | null>(() => localStorage.getItem('kgk_teacher'));
-  const [favoriteGroups, setFavoriteGroups] = useState<string[]>(() => readStringArray('kgk_favs', 6));
+  const [favoriteGroups, setFavoriteGroups] = useState<string[]>(() => readStringArray('kgk_favs',6).flatMap(g=>safeGroupName(g)??[]));
   const [favoriteTeachers, setFavoriteTeachers] = useState<string[]>(() =>
     readStringArray('kgk_fav_teachers', 6),
   );
@@ -321,8 +284,9 @@ export default function App() {
       try {
         const res = await fetch('/api/schedule',{cache:'no-store'});
         if (!res.ok) throw new Error(`Ошибка загрузки (${res.status})`);
-        const data: ScheduleData = await res.json();
-        applyFetchedSchedule(data, silent);
+        const candidate:unknown = await res.json();
+        if(!isScheduleData(candidate))throw Error('Получено некорректное расписание');
+        applyFetchedSchedule(candidate, silent);
         setError('');
       } catch (err) {
         // Also mark the in-memory copy stale when localStorage is full or disabled.
@@ -400,9 +364,8 @@ export default function App() {
   }, [loadSchedule]);
 
   useEffect(() => {
-    if (selectedGroup) {
-      localStorage.setItem('kgk_group', selectedGroup);
-    }
+    if(safeGroupName(selectedGroup)) localStorage.setItem('kgk_group',selectedGroup!);
+    else localStorage.removeItem('kgk_group');
   }, [selectedGroup]);
 
   useEffect(() => {
@@ -640,7 +603,7 @@ export default function App() {
     if (isTeacherMode) {
       return activeTeacher ? buildTeacherSlots(schedule, activeTeacher) : [];
     }
-    return activeGroup ? schedule.groups[activeGroup] : undefined;
+    return ownGroupSlots(schedule.groups,activeGroup);
   }, [schedule, isTeacherMode, activeTeacher, activeGroup]);
 
   const visibleSlots = useMemo(() => (rawSlots ? getVisibleSlots(rawSlots) : []), [rawSlots]);
