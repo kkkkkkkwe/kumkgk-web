@@ -12,9 +12,6 @@
 .kgk-lesson-detail .room-tag { margin-top:.3rem; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
 .kgk-lesson-detail .link-btn { overflow-wrap:anywhere; min-width:0; }
 .kgk-change-card { border:1.5px solid var(--alert)!important; }
-.kgk-now-progress { display:flex; align-items:center; gap:.45rem; color:var(--green); margin:.4rem 1rem .75rem; }
-.kgk-now-progress-track { flex:1; height:.38rem; border-radius:999px; overflow:hidden; background:var(--soft); }
-.kgk-now-progress-track > span { display:block;height:100%;background:var(--green);border-radius:999px;transition:width 150ms ease; }
 .kgk-weekly { padding:.2rem .65rem; }
 .kgk-week-panel .kgk-class-toggle { padding:.12rem .1rem; min-height:40px; }
 .kgk-week-panel .kgk-class-toggle > span { display:flex; align-items:center; flex-wrap:wrap; gap:.15rem .65rem; }
@@ -37,4 +34,4 @@
 @media(hover:hover) { .kgk-week-day:not(:disabled):hover,.kgk-refresh-button:hover { background:var(--soft); } }
 @media(min-width:900px) { .kgk-pull-status:not(:has(.animate-spin)) { opacity:0; } }
 [data-photo] .kgk-refresh-strip { background:color-mix(in srgb,var(--card) 65%,transparent); border-radius:8px; }
-@media(prefers-reduced-motion:reduce) { .kgk-fold,.kgk-disclosure-chevron,.kgk-now-progress-track > span,.daybar-fill { transition:none; } }
+@media(prefers-reduced-motion:reduce) { .kgk-fold,.kgk-disclosure-chevron,.daybar-fill { transition:none; } }

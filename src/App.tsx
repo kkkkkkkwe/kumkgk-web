@@ -1253,7 +1253,6 @@ export default function App() {
                     const isNow = !slot.isEmpty && current?.slot === slot;
                     const isNext = !current && upcoming?.slot === slot;
                     const isPast = isToday && span !== null && effectiveNowMins >= span[1];
-                    const pct = isNow && span ? Math.max(0,Math.min(100,Math.round(((effectiveNowMins - span[0]) * 100) / Math.max(1,span[1] - span[0])))) : 0;
                     const inner = getInnerBreak(slot.halves);
                     const note = notesMap[`${notePrefix}_${slot.pairNumber}`] ?? '';
                     const diff = scheduleDiff.byPair[slot.pairNumber];
@@ -1311,9 +1310,6 @@ export default function App() {
                                 {diff&&<p className="mt-2 rounded-xl bg-alert-soft px-3 py-1.5 text-[13px] text-alert"><strong>{diff.badges.join(', ')}.</strong> {diff.summary}</p>}
                               </div>
                               {note&&<button onClick={()=>editNote(slot)} className="mx-4 mb-2 block w-[calc(100%-2rem)] rounded-xl bg-soft px-3 py-2 text-left text-[13px]">{note}</button>}
-                              {isNow&&<div className="kgk-now-progress">
-                                <div className="kgk-now-progress-track" role="progressbar" aria-label="Прогресс пары" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span style={{width:pct+'%'}}/></div><span className="text-xs tabular-nums">{pct}%</span>
-                              </div>}
                             </article>
                           )}
                         </div>
