@@ -1,0 +1,45 @@
+/* One indicator per control. Idle controls do not run any animations. */
+.kgk-shell { min-width:0; }
+.kgk-main { padding-bottom:calc(6rem + env(safe-area-inset-bottom)); min-width:0; }
+.kgk-nav { position:fixed; z-index:30; bottom:0; left:0; right:0; padding:0 .75rem calc(.55rem + env(safe-area-inset-bottom)); pointer-events:none; }
+.kgk-nav-shell { pointer-events:auto; max-width:28rem; margin:auto; padding:.35rem; background:var(--card); border:1px solid var(--line); border-radius:21px; box-shadow:0 6px 26px rgb(11 34 68 / .11); }
+.kgk-nav-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); position:relative; isolation:isolate; }
+.kgk-nav-kicker { display:none; }
+.kgk-nav-indicator { position:absolute; inset:0 auto 0 0; width:25%; pointer-events:none; z-index:-1; border-radius:15px; background:var(--green-soft); transform:translateX(calc(var(--nav-index)*100%)); transition:transform 190ms cubic-bezier(.2,.8,.2,1); }
+.kgk-nav-link { min-height:50px; border-radius:15px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; color:var(--mute); font-size:.75rem; font-weight:550; }
+.kgk-nav-link[aria-current] { color:var(--green); font-weight:700; }
+.kgk-nav-link:focus-visible, .kgk-date-cell:focus-visible { outline-offset:-3px; }
+.kgk-dates { border:1px solid var(--line); border-radius:18px; background:var(--card); margin-bottom:.75rem; padding:.65rem .6rem .5rem; }
+.kgk-date-heading { display:flex; gap:8px; align-items:center; justify-content:space-between; margin:0 .4rem .3rem; }
+.kgk-date-heading label { font-size:.8rem; font-weight:650; color:var(--ink); }
+.kgk-date-heading select { font:inherit; font-size:.8rem; font-weight:550; color:var(--green); background:var(--green-soft); padding:.3rem .4rem; border-radius:8px; max-width:63%; min-height:32px; }
+.kgk-rail-row { display:flex; align-items:center; gap:2px; }
+.kgk-step { width:32px; min-height:44px; flex:none; display:grid; place-items:center; color:var(--mute); border-radius:9px; }
+.kgk-step:disabled { opacity:.28; }
+.kgk-rail-scroll { flex:1; min-width:0; overflow-x:auto; scrollbar-width:none; overscroll-behavior-x:contain; }
+.kgk-rail-scroll::-webkit-scrollbar { display:none; }
+.kgk-rail { --cell:56px; width:max-content; display:flex; position:relative; isolation:isolate; }
+.kgk-date-cell { flex:0 0 var(--cell); width:var(--cell); height:53px; display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--mute); background:none; border-radius:12px; }
+.kgk-date-cell span { font-size:.68rem; line-height:1.2; }
+.kgk-date-cell strong { font-size:1.03rem; line-height:1.3; font-variant-numeric:tabular-nums; }
+.kgk-date-cell[aria-pressed=true] { color:var(--on-green); }
+.kgk-rail-indicator { position:absolute; left:1px; top:2px; bottom:2px; width:calc(var(--cell) - 2px); background:var(--green); border-radius:12px; pointer-events:none; z-index:-1; transform:translateX(calc(var(--selected-index)*var(--cell))); transition:transform 160ms cubic-bezier(.2,.8,.2,1); }
+.kgk-swipe-zone { min-width:0; overflow-x:clip; touch-action:pan-y pinch-zoom; }
+@media(hover:hover) {
+  .kgk-step:not(:disabled):hover,.kgk-nav-link:not([aria-current]):hover,.kgk-date-cell[aria-pressed=false]:hover { background:var(--soft); }
+}
+@media(min-width: 900px) {
+  .kgk-shell { display:grid; grid-template-columns:208px minmax(0,1fr); grid-template-rows:auto 1fr; column-gap:clamp(20px,4vw,48px); width:calc(100% - 3rem); max-width:1060px; }
+  .kgk-shell > header,.kgk-main { grid-column:2; }
+  .kgk-main { padding-bottom:3rem; }
+  .kgk-nav { position:sticky; top:1.15rem; align-self:start; inset-inline:auto; bottom:auto; grid-column:1; grid-row:1 / 3; padding:0; }
+  .kgk-nav-shell { width:100%; padding:.75rem .55rem; margin:0; border-radius:18px; box-shadow:none; }
+  .kgk-nav-kicker { display:block; font-size:.84rem; font-weight:650; color:var(--ink); padding:.45rem .8rem 1rem; }
+  .kgk-nav-kicker span { color:var(--mute); margin:0 .2rem; }
+  .kgk-nav-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(4,48px); }
+  .kgk-nav-indicator { inset:0 0 auto; width:100%; height:48px; border-radius:12px; transform:translateY(calc(var(--nav-index)*100%)); }
+  .kgk-nav-link { min-height:48px; flex-direction:row; justify-content:flex-start; gap:.75rem; padding:0 .85rem; font-size:.9rem; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .kgk-rail-indicator,.kgk-nav-indicator { transition:none; }
+}

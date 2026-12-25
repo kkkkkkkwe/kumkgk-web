@@ -5,10 +5,8 @@ import {
   BellOff,
   BellRing,
   Building2,
-  Calendar,
   Check,
   ChevronDown,
-  Clock,
   Coffee,
   Copy,
   Download,
@@ -60,7 +58,8 @@ import { SettingRow, Sheet } from './ui';
 import { PALETTES, readPalette } from './palettes';
 import { AnimatedContours } from './AnimatedContours';
 
-type AppTab = 'SCHEDULE' | 'GROUPS' | 'DIRECTORY' | 'BELLS';
+import { DateRail, SectionNav, SwipeDay, type AppTab } from './ScheduleMotion';
+import './scheduleMotion.css';
 type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
 
 function normGroup(s: string) {
@@ -241,6 +240,8 @@ export default function App() {
   },[payload,viewDate,isCachedFallback]);
   const publishedDates=useMemo(()=>[...new Set([todayIso,...(payload?.days??[]).flatMap(d=>d.dateIso?[d.dateIso]:[]),...(payload?.dateIso?[payload.dateIso]:[]),...(payload?.session?.calendar?.events??[]).map(e=>e.dateIso).filter(d=>d>=todayIso)])].sort(),[payload,todayIso]);
 
+  const railDates=useMemo(()=>[...new Set([...publishedDates,viewDate])].sort(),[publishedDates,viewDate]);
+  const pickDate=(date:string)=>{setPickedDate(date===todayIso?null:date);setSelectedDirEntry(null);};
   const [copiedKey, setCopiedKey] = useState('');
 
   // Schedule diff & notifications state
@@ -984,7 +985,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="relative z-10 mx-auto flex min-h-[100dvh] max-w-xl flex-col">
+      <div className="kgk-shell relative z-10 mx-auto flex min-h-[100dvh] max-w-xl flex-col">
         <header
           className="app-header sticky top-0 z-30 px-4 pb-2.5"
           style={{ backgroundColor: 'var(--header)', paddingTop: 'calc(0.65rem + env(safe-area-inset-top))', backdropFilter: 'blur(14px)' }}
@@ -1011,7 +1012,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 px-4 pt-2" style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom))' }}>
+        <main className="kgk-main flex-1 px-4 pt-2">
           {import.meta.env.DEV && (
             <div className="card mb-3 flex flex-wrap items-center gap-2 p-3">
               <button
@@ -1098,16 +1099,11 @@ export default function App() {
           )}
 
           {schedule && <>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <label className="text-sm font-semibold" htmlFor="kgk-date">Дата расписания</label>
-              <select id="kgk-date" className="chip max-w-[65%]" value={viewDate} onChange={e=>{setPickedDate(e.target.value===todayIso?null:e.target.value);setSelectedDirEntry(null);}}>
-                {[...new Set([...publishedDates,viewDate])].sort().map(d=><option key={d} value={d}>{d===todayIso?'Сегодня · ':''}{displayDate(d)}</option>)}
-              </select>
-            </div>
+            <DateRail dates={railDates} value={viewDate} today={todayIso} onChange={pickDate} />
             {(schedule.stale || !schedule.session || schedule.session.status!=='current') && <p role="status" className="card mb-3 px-4 py-2 text-sm">{schedule.ordinaryUnavailable && !schedule.fetchedAtMs ? 'Обычное расписание недоступно; сведения о сессии показаны отдельно' : schedule.stale ? 'Сохранённая копия расписания' : 'Сведения о сессии не обновлены'}. {schedule.fetchedAtMs ? 'Последняя загрузка пар: '+new Date(schedule.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+' (Кумертау).' : 'Время обновления неизвестно.'} {schedule.session?.status==='stale' && schedule.session.fetchedAtMs ? 'Последняя загрузка сессии: '+new Date(schedule.session.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+'. ' : ''}Занятость кабинетов не подтверждена.</p>}
           </>}
           {activeTab === 'SCHEDULE' && schedule && (
-            <div className="space-y-3">
+            <SwipeDay dates={railDates} value={viewDate} onChange={pickDate}>
               {isSimulated && (
                 <button onClick={() => setSimMinutes(null)} className="w-full rounded-2xl bg-alert-soft px-4 py-2.5 text-left text-sm font-medium text-alert">
                   Тестовое время {clockStr}. Нажмите, чтобы вернуть настоящее
@@ -1390,7 +1386,7 @@ export default function App() {
               )}
               {pushFeedback && <p className="px-1 text-[13px] text-mute" role="status">{pushFeedback}</p>}
               <div className="flex justify-center"><PWAInstallButton colors={c} /></div>
-            </div>
+            </SwipeDay>
           )}
 
           {activeTab === 'GROUPS' && (
@@ -1544,16 +1540,11 @@ export default function App() {
 
         </main>
 
-        <nav aria-label="Разделы" className="fixed inset-x-0 bottom-0 z-30 px-3" style={{ paddingBottom: 'calc(0.6rem + env(safe-area-inset-bottom))' }}>
-          <div className="dock mx-auto flex max-w-md gap-1 p-1.5">
-            {([['SCHEDULE', 'Сегодня', Calendar], ['GROUPS', 'Группы', Users], ['DIRECTORY', 'Поиск', Search], ['BELLS', 'Звонки', Clock]] as const).map(([tab, label, Icon]) => (
-              <button key={tab} onClick={() => { setActiveTab(tab); if(tab==='SCHEDULE')setPickedDate(null); window.scrollTo(0, 0); }} aria-current={activeTab === tab ? 'page' : undefined} className="dock-item">
-                <Icon className="h-5 w-5" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-        </nav>
+        <SectionNav active={activeTab} onSelect={tab=>{
+          setActiveTab(tab);
+          if(tab==='SCHEDULE') setPickedDate(null);
+          window.scrollTo(0,0);
+        }} />
       </div>
 
       {selectedDirEntry && (
