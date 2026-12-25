@@ -1,3 +1,4 @@
+import {roomKey, buildingKey, explicitBuilding} from './lib/roomIdentity.js';
 import type { SessionCalendar } from '../server/sessionCalendar';
 export interface BellPeriod {
   pairNumber: number;
@@ -9,6 +10,8 @@ export interface BellPeriod {
 export type UserRole = 'STUDENT' | 'TEACHER';
 
 export interface LessonSlot {
+  sourceIncomplete?: boolean;
+  sourceBuilding?: string;
   pairNumber: number;
   timeSpan: string;
   halves: string[];
@@ -25,13 +28,14 @@ export interface LessonSlot {
 }
 
 export interface ScheduleData {
+  sourceIncomplete?: boolean;
   dateIso: string | null;
   dateText: string;
   weekdayText: string;
   bells: BellPeriod[];
   groups: Record<string, LessonSlot[]>;
   fetchedAtMs?: number;
-  days?: Array<Pick<ScheduleData, 'dateIso'|'dateText'|'weekdayText'|'bells'|'groups'>>;
+  days?: Array<Pick<ScheduleData, 'dateIso'|'dateText'|'weekdayText'|'bells'|'groups'|'sourceIncomplete'>>;
   session?: { calendar: SessionCalendar | null; status:'current'|'stale'|'unavailable'; fetchedAtMs:number|null };
   stale?: boolean;
   ordinaryUnavailable?: boolean;
@@ -51,15 +55,15 @@ export function publishedGroups(payload:ScheduleData|null):string[] {
 export function selectDay(payload:ScheduleData|null, iso:string):ScheduleData|null {
   if(!payload) return null;
   const day=payload.days?.find(d=>d.dateIso===iso)??(payload.dateIso===iso?payload:null);
-  return day ? {...payload,...day} : {...payload,dateIso:iso,dateText:displayDate(iso),
+  return day ? {...payload,...day,sourceIncomplete:!!day.sourceIncomplete} : {...payload,dateIso:iso,dateText:displayDate(iso),
     weekdayText:new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',weekday:'long'}).format(new Date(iso+'T12:00:00Z')),bells:[],groups:{}};
 }
 export function roomSessionAt(schedule:ScheduleData|null, room:string, building:string, span:string) {
   const limits=parseSpanMinutes(span);
   if(!schedule || !limits) return [];
-  const key=(value:string)=>value.toLowerCase().replace(/\s+/g,'').split('·')[0];
+  const b=buildingKey(explicitBuilding(room,building));
   return (schedule.session?.calendar?.events??[]).filter(e=>{
-    if(e.dateIso!==schedule.dateIso || !e.room || key(e.room)!==key(room) || (building && e.building && key(e.building)!==key(building))) return false;
+    if(e.dateIso!==schedule.dateIso || !e.room || roomKey(e.room)!==roomKey(room) || (b && buildingKey(explicitBuilding(e.room,e.building)) && buildingKey(explicitBuilding(e.room,e.building))!==b)) return false;
     const start=e.start ? parseTimeToMinutes(e.start) : null, end=e.end ? parseTimeToMinutes(e.end) : null;
     return (start===null || start < limits[1]) && (end===null || limits[0] < end);
   });
@@ -431,10 +435,11 @@ export function buildDirectoryIndex(schedule: ScheduleData | null): {
         existing.slots.push(dirSlot);
         teacherMap.set(key, existing);
       }
-      if (slot.rawRoom) {
-        const key = slot.rawRoom.toLowerCase();
-        const existing = roomMap.get(key) ?? { name: slot.rawRoom, building: inferredBld, slots: [] };
-        if (!existing.building && inferredBld) existing.building = inferredBld;
+      if (slot.rawRoom || slot.room) {
+        const name = slot.sourceBuilding!==undefined ? [slot.room,slot.sourceBuilding].filter(Boolean).join(' · ') : slot.rawRoom||slot.room;
+        const building = slot.sourceBuilding??explicitBuilding(name,slot.building);
+        const key = roomKey(slot.room||name)+'|'+buildingKey(building);
+        const existing = roomMap.get(key) ?? { name, building, slots: [] };
         existing.slots.push(dirSlot);
         roomMap.set(key, existing);
       }
@@ -444,7 +449,9 @@ export function buildDirectoryIndex(schedule: ScheduleData | null): {
   for(const event of schedule.session?.calendar?.events??[]) {
     if(event.dateIso!==schedule.dateIso || !event.room) continue;
     const name=[event.room,event.building].filter(Boolean).join(' · ');
-    if(!roomMap.has(name.toLowerCase())) roomMap.set(name.toLowerCase(),{name,building:event.building,slots:[]});
+    const building=explicitBuilding(event.room,event.building);
+    const key=roomKey(event.room)+'|'+buildingKey(building);
+    if(!roomMap.has(key)) roomMap.set(key,{name,building,slots:[]});
   }
   const teachers: DirectoryEntry[] = [...teacherMap.entries()]
     .map(([k, v]) => ({

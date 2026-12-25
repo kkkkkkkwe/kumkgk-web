@@ -27,15 +27,14 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildDirectoryIndex, collegeIso, displayDate, publishedGroups, selectDay, roomSessionAt, canSuggestRooms,
+  buildDirectoryIndex, collegeIso, displayDate, publishedGroups, selectDay, roomSessionAt,
   buildTeacherSlots,
   CompactSlotSnapshot,
   computeBreakBetween,
   computeCampusTransition,
   computeLiveStatus,
-  computeScheduleDiff,
+
   DirectoryEntry,
-  findFreeRooms,
   formatMinutesRemaining,
   formatMinutesToTime,
   formatPairCode,
@@ -60,7 +59,12 @@ import { AnimatedContours } from './AnimatedContours';
 
 import { DateRail, SectionNav, SwipeDay, type AppTab } from './ScheduleMotion';
 import './scheduleMotion.css';
-type DirFilter = 'ALL' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
+import { ExpandPanel, WeeklySchedule, PullRefresh } from './DayPanels';
+import './dayInteractions.css';
+import { isConfirmedLiveDay } from './dayInteractions';
+import { searchDirectory, canTrackGroupDay, compareConfirmedSlots, roomAvailability, canShowFreeRoomList, verifiedFreeRooms } from './lib/kgkInsights';
+import {roomKey,buildingKey} from './lib/roomIdentity';
+type DirFilter = 'ALL' | 'GROUPS' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
 
 function normGroup(s: string) {
   return s.replace(/\s+/g, '').toUpperCase();
@@ -137,9 +141,9 @@ interface DiffSnapshotRecord {
   dismissed: boolean;
 }
 
-const DIFF_STORE_KEY = 'kgk_diff_store_v1';
+const DIFF_STORE_KEY = 'kgk_diff_store_v2';
 const LAST_SEEN_DATE_KEY = 'kgk_last_seen_date';
-const LAST_NOTIFIED_SIG_KEY = 'kgk_last_notified_sig';
+const LAST_NOTIFIED_SIG_KEY = 'kgk_last_notified_sig_v2';
 
 function readDiffStore(): Record<string, DiffSnapshotRecord> {
   try {
@@ -182,6 +186,8 @@ export default function App() {
   const [isCachedFallback, setIsCachedFallback] = useState(!!payload);
   const [pickedDate,setPickedDate]=useState<string|null>(null);
   const [loading, setLoading] = useState(true);
+  const requestInFlight = useRef(false);
+  const mainRef = useRef<HTMLElement>(null);
   const [error, setError] = useState('');
   // A teacher role is restored only from a server-verified HttpOnly session, never from localStorage.
   const [userRole, setUserRole] = useState<UserRole>('STUDENT');
@@ -234,10 +240,11 @@ export default function App() {
   const [nowDate, setNowDate] = useState(() => new Date());
   const todayIso=collegeIso(nowDate);
   const viewDate=pickedDate??todayIso;
+  const dataExpired=!!payload && (!payload.fetchedAtMs || (nowDate.getTime()-payload.fetchedAtMs>300_000||payload.fetchedAtMs-nowDate.getTime()>60_000));
   const schedule=useMemo(()=> {
     const day=selectDay(payload,viewDate);
-    return day ? {...day,stale:!!day.stale || isCachedFallback} : null;
-  },[payload,viewDate,isCachedFallback]);
+    return day ? {...day,stale:!!day.stale || isCachedFallback || dataExpired} : null;
+  },[payload,viewDate,isCachedFallback,dataExpired]);
   const publishedDates=useMemo(()=>[...new Set([todayIso,...(payload?.days??[]).flatMap(d=>d.dateIso?[d.dateIso]:[]),...(payload?.dateIso?[payload.dateIso]:[]),...(payload?.session?.calendar?.events??[]).map(e=>e.dateIso).filter(d=>d>=todayIso)])].sort(),[payload,todayIso]);
 
   const railDates=useMemo(()=>[...new Set([...publishedDates,viewDate])].sort(),[publishedDates,viewDate]);
@@ -304,6 +311,8 @@ export default function App() {
 
   const loadSchedule = useCallback(
     async (silent = false) => {
+      if (requestInFlight.current) return;
+      requestInFlight.current = true;
       if (!silent) {
         setLoading(true);
         setError('');
@@ -313,11 +322,13 @@ export default function App() {
         if (!res.ok) throw new Error(`Ошибка загрузки (${res.status})`);
         const data: ScheduleData = await res.json();
         applyFetchedSchedule(data, silent);
+        setError('');
       } catch (err) {
         // Also mark the in-memory copy stale when localStorage is full or disabled.
         setIsCachedFallback(true);
         setError(err instanceof Error ? err.message : 'Не удалось загрузить расписание с kumgk.ru');
       } finally {
+        requestInFlight.current = false;
         if (!silent) setLoading(false);
       }
     },
@@ -650,7 +661,11 @@ export default function App() {
       : null;
 
   useEffect(() => {
-    if (!schedule || !currentEntity || !snapshotKey || !rawSlots) return;
+    if (!schedule || !currentEntity || !snapshotKey || !rawSlots || schedule.stale) return;
+    const valid = isTeacherMode
+      ? Object.keys(schedule.groups).length > 0 && Object.keys(schedule.groups).every(g=>canTrackGroupDay(schedule,g,viewDate))
+      : canTrackGroupDay(schedule,currentEntity,viewDate);
+    if (!valid) return;
     const nextSnap = toCompactSnapshots(rawSlots);
     const nextFp = slotsFingerprint(nextSnap);
     const persisted = readDiffStore();
@@ -695,7 +710,7 @@ export default function App() {
             existing &&
             slotsFingerprint(existing.currSlots) !== nextFp
           ) {
-            const diff = computeScheduleDiff(existing.currSlots, nextSnap, isTeacherMode);
+            const diff = compareConfirmedSlots(existing.currSlots, nextSnap, isTeacherMode);
             if (diff.totalChanges > 0) {
               dispatchScheduleNotification(
                 `Изменения для ${currentEntity}`,
@@ -715,13 +730,16 @@ export default function App() {
   }, [schedule, currentEntity, snapshotKey, rawSlots, notifyEnabled, isTeacherMode, viewDate, todayIso]);
 
   const scheduleDiff = useMemo(() => {
-    if (!snapshotKey) return { totalChanges: 0, byPair: {}, removed: [], items: [] };
+    const valid = schedule && (isTeacherMode
+      ? Object.keys(schedule.groups).length > 0 && Object.keys(schedule.groups).every(g=>canTrackGroupDay(schedule,g,viewDate))
+      : canTrackGroupDay(schedule,currentEntity,viewDate));
+    if (!snapshotKey || !valid) return { totalChanges: 0, byPair: {}, removed: [], items: [] };
     const rec = diffStore[snapshotKey];
     if (!rec || !rec.prevSlots || rec.dismissed) {
       return { totalChanges: 0, byPair: {}, removed: [], items: [] };
     }
-    return computeScheduleDiff(rec.prevSlots, rec.currSlots, isTeacherMode);
-  }, [snapshotKey, diffStore, isTeacherMode]);
+    return compareConfirmedSlots(rec.prevSlots, rec.currSlots, isTeacherMode);
+  }, [snapshotKey, diffStore, isTeacherMode, schedule, viewDate, currentEntity]);
 
   const dismissDiffBanner = () => {
     if (!snapshotKey) return;
@@ -750,12 +768,12 @@ export default function App() {
   const collegeClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Yekaterinburg',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(nowDate);
   const [h,m]=collegeClock.split(':').map(Number);
   const realNowMins=h*60+m;
-  const effectiveNowMins = simMinutes ?? realNowMins;
-  const isSimulated = simMinutes !== null;
-  const isToday = isSimulated || schedule?.dateIso === todayIso;
+  const effectiveNowMins = viewDate===todayIso ? simMinutes ?? realNowMins : realNowMins;
+  const isSimulated = simMinutes !== null && viewDate===todayIso;
+  const isToday = isConfirmedLiveDay(schedule,todayIso);
 
   const liveStatus = useMemo(
-    () => computeLiveStatus(schedule, rawSlots, todayIso, effectiveNowMins, isSimulated),
+    () => computeLiveStatus(schedule, rawSlots, todayIso, effectiveNowMins, false),
     [schedule, rawSlots, todayIso, effectiveNowMins, isSimulated],
   );
 
@@ -777,39 +795,28 @@ export default function App() {
   const freeRooms = useMemo(() => {
     if (dirFilter !== 'FREE_ROOMS') return [];
     const q = dirQuery.trim().toLowerCase();
-    return findFreeRooms(schedule, selectedFreePair).filter(
+    if(!canShowFreeRoomList(schedule, nowDate)) return [];
+    return verifiedFreeRooms(schedule, selectedFreePair,nowDate).filter(
       (item) => !q || item.room.toLowerCase().includes(q) || item.building.toLowerCase().includes(q),
     );
-  }, [schedule, selectedFreePair, dirQuery, dirFilter]);
+  }, [schedule, selectedFreePair, dirQuery, dirFilter, nowDate]);
 
-  const filteredTeachers = useMemo(() => {
-    if (dirFilter !== 'ALL' && dirFilter !== 'TEACHERS') return [];
-    const q = dirQuery.trim().toLowerCase();
-    return directory.teachers.filter(
-      (t) =>
-        !q ||
-        t.name.toLowerCase().includes(q) ||
-        t.slots.some((s) => s.title.toLowerCase().includes(q) || s.group.toLowerCase().includes(q)),
-    );
-  }, [directory.teachers, dirQuery, dirFilter]);
-
-  const filteredRooms = useMemo(() => {
-    if (dirFilter === 'TEACHERS' || dirFilter === 'FREE_ROOMS') return [];
-    const q = dirQuery.trim().toLowerCase();
-    return directory.rooms.filter((r) => {
-      const matchesCampus =
-        dirFilter === 'BUILDING_1'
-          ? r.building.includes('1')
-          : dirFilter === 'BUILDING_2'
-            ? r.building.includes('2')
-            : true;
-      const matchesQ =
-        !q ||
-        r.name.toLowerCase().includes(q) ||
-        r.slots.some((s) => s.group.toLowerCase().includes(q) || s.title.toLowerCase().includes(q));
-      return matchesCampus && matchesQ;
-    });
-  }, [directory.rooms, dirQuery, dirFilter]);
+  const searchResults=useMemo(()=>searchDirectory(dirQuery,allGroups,directory,400),[dirQuery,allGroups,directory]);
+  const filteredSearchGroups=useMemo(()=>{
+    if(dirFilter !== 'ALL' && dirFilter !== 'GROUPS')return [];
+    return dirQuery.trim()
+      ? searchResults.filter(r=>r.kind==='group').map(r=>r.name)
+      : allGroups;
+  },[dirFilter,dirQuery,searchResults,allGroups]);
+  const filteredTeachers=useMemo(()=>{
+    if(dirFilter!=='ALL' && dirFilter!=='TEACHERS')return [];
+    return dirQuery.trim()?searchResults.flatMap(r=>r.kind==='teacher'?[r.entry]:[]):directory.teachers;
+  },[dirFilter,dirQuery,searchResults,directory.teachers]);
+  const filteredRooms=useMemo(()=>{
+    if(dirFilter==='TEACHERS'||dirFilter==='FREE_ROOMS'||dirFilter==='GROUPS')return [];
+    const items=dirQuery.trim()?searchResults.flatMap(r=>r.kind==='room'?[r.entry]:[]):directory.rooms;
+    return items.filter(r=>dirFilter==='BUILDING_1'?r.building.includes('1'):dirFilter==='BUILDING_2'?r.building.includes('2'):true);
+  },[dirFilter,dirQuery,searchResults,directory.rooms]);
 
   // Dynamic time presets computed from current schedule bells
   const timePresets = useMemo(() => {
@@ -857,11 +864,11 @@ export default function App() {
     setActiveTab('DIRECTORY');
   };
 
-  const openRoomInDir = (room: string) => {
+  const openRoomInDir = (room: string, building?:string) => {
     setDirQuery(room);
     setDirFilter('ROOMS');
-    const exact = directory.rooms.find((r) => r.name.toLowerCase() === room.toLowerCase()) ?? null;
-    setSelectedDirEntry(exact);
+    const matches=directory.rooms.filter(r=>roomKey(r.name)===roomKey(room) && (!building||buildingKey(r.building)===buildingKey(building)));
+    setSelectedDirEntry(matches.length===1?matches[0]:null);
     setActiveTab('DIRECTORY');
   };
 
@@ -930,7 +937,7 @@ export default function App() {
     } else if (inner && effectiveNowMins < inner[1]) {
       countdown = { mins: inner[1] - effectiveNowMins, caption: 'до второй половины' };
     } else {
-      countdown = { mins: current.span[1] - effectiveNowMins, caption: 'до конца пары' };
+      countdown = { mins: current.span[1] - effectiveNowMins, caption: upcoming && upcoming.span[0] > current.span[1] ? 'до перемены' : 'до конца пары' };
     }
   } else if (upcoming) {
     countdown = { mins: upcoming.span[0] - effectiveNowMins, caption: 'до начала пары' };
@@ -1003,7 +1010,7 @@ export default function App() {
                 {isTeacherMode ? 'Преподаватель' : groupCourse ? `${groupCourse} курс` : 'Группа'}, {dateLine}
               </span>
             </button>
-            <button onClick={() => loadSchedule(false)} className="icon-btn" aria-label="Обновить расписание">
+            <button onClick={() => loadSchedule(false)} disabled={loading} className="icon-btn" aria-label="Обновить расписание">
               <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <button onClick={() => setShowSettings(true)} className="icon-btn" aria-label="Настройки">
@@ -1012,7 +1019,8 @@ export default function App() {
           </div>
         </header>
 
-        <main className="kgk-main flex-1 px-4 pt-2">
+        <main ref={mainRef} className="kgk-main flex-1 px-4 pt-2">
+          <PullRefresh surface={mainRef} refresh={()=>loadSchedule(false)} loading={loading} error={error} />
           {import.meta.env.DEV && (
             <div className="card mb-3 flex flex-wrap items-center gap-2 p-3">
               <button
@@ -1149,12 +1157,13 @@ export default function App() {
                 </div>
               )}
 
-              {activeLessons.length>0 && <section className="hero" aria-label="Сейчас">
+              {payload && <WeeklySchedule selected={viewDate} available={railDates} payload={{...payload,stale:!!schedule.stale}} group={isTeacherMode?null:activeGroup} teacher={isTeacherMode?activeTeacher:null} onDate={pickDate} />}
+              {activeLessons.length>0 && <section className="hero" aria-label="Учебный день">
                 <AnimatedContours />
                 <div className="relative">
                   <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="font-semibold">{focus ? liveStatus.label : liveStatus.kind === 'FINISHED' ? 'Пары закончились' : liveStatus.label}</span>
-                    <span className="hero-clock tabular-nums">{clockStr}</span>
+                    <span className="font-semibold">{!isToday && schedule.dateIso===todayIso ? 'Сохранённое расписание' : focus ? liveStatus.label : liveStatus.kind === 'FINISHED' ? 'Пары закончились' : liveStatus.label}</span>
+                    {isToday && <span className="hero-clock tabular-nums">{clockStr}</span>}
                   </div>
 
                   {countdown ? (
@@ -1170,14 +1179,14 @@ export default function App() {
                       <div className="mt-1.5 text-sm hero-mute">начало первой пары</div>
                     </div>
                   ) : (
-                    <p className="mt-3 pr-10 text-base hero-mute">{activeLessons.length ? liveStatus.sublabel : 'В этот день занятий нет'}</p>
+                    <p className="mt-3 pr-10 text-base hero-mute">{activeLessons.length ? !isToday && schedule.dateIso===todayIso ? 'Текущие статусы не подтверждены — обновите данные' : liveStatus.sublabel : 'В этот день занятий нет'}</p>
                   )}
 
                   {focus && (
                     <button onClick={() => scrollToPair(focus.slot.pairNumber)} className="hero-subject mt-4 flex w-full items-center justify-between gap-3 text-left">
                       <span className="min-w-0">
                         <span className="block text-[13px] hero-mute">
-                          {current ? 'Сейчас' : 'Дальше'}: {formatPairTitle(focus.slot.pairNumber, focus.slot.label)}
+                          {current ? liveStatus.isHalfBreak ? 'После перемены' : 'Сейчас' : isToday ? 'Дальше' : 'Первая пара'}: {formatPairTitle(focus.slot.pairNumber, focus.slot.label)}
                         </span>
                         <span className="mt-0.5 block text-lg font-semibold leading-snug">{focus.slot.title}</span>
                         {!current && focusHint?.transitionNote && <span className="mt-1 block text-[13px] text-[#FFD27A]">{focusHint.transitionNote}</span>}
@@ -1191,7 +1200,7 @@ export default function App() {
                     </button>
                   )}
 
-                  {lessonSpans.length > 0 && dayEnd > dayStart && (
+                  {isToday && lessonSpans.length > 0 && dayEnd > dayStart && (
                     <div className="mt-5">
                       <button
                         onClick={() => focus && scrollToPair(focus.slot.pairNumber)}
@@ -1236,7 +1245,7 @@ export default function App() {
                     const isNow = !slot.isEmpty && current?.slot === slot;
                     const isNext = !current && upcoming?.slot === slot;
                     const isPast = isToday && span !== null && effectiveNowMins >= span[1];
-                    const pct = isNow && span ? ((effectiveNowMins - span[0]) * 100) / (span[1] - span[0]) : 0;
+                    const pct = isNow && span ? Math.max(0,Math.min(100,Math.round(((effectiveNowMins - span[0]) * 100) / Math.max(1,span[1] - span[0])))) : 0;
                     const inner = getInnerBreak(slot.halves);
                     const note = notesMap[`${notePrefix}_${slot.pairNumber}`] ?? '';
                     const diff = scheduleDiff.byPair[slot.pairNumber];
@@ -1244,7 +1253,7 @@ export default function App() {
                     const [start, end] = slot.timeSpan.split('–');
 
                     return (
-                      <li key={slot.pairNumber} id={`pair-${slot.pairNumber}`}>
+                      <li key={`${notePrefix}_${slot.pairNumber}`} id={`pair-${slot.pairNumber}`}>
                         {gap && (
                           <div className={`break-label ml-[60px] py-2 text-[13px] ${isBreakNow ? 'font-semibold text-green' : 'text-mute'}`}>
                             {gap[2] >= 25 ? 'Большая перемена' : 'Перемена'} {gap[2]} мин
@@ -1263,78 +1272,37 @@ export default function App() {
                               <span className="flex items-center gap-2"><Coffee className="h-4 w-4" />Окно, {formatPairTitle(slot.pairNumber, slot.label)}</span>
                               {diff && <span className="mt-1 block text-alert">{diff.summary}</span>}
                             </div>
-                          ) : isPast && !diff && !note ? (
-                            <article className="card min-w-0 flex-1 px-4 py-2.5 opacity-60">
-                              <div className="flex items-center gap-2">
-                                <div className="min-w-0 flex-1">
-                                  <h2 className="truncate text-[15px] font-semibold">{slot.title}</h2>
-                                  <p className="truncate text-[13px] text-mute">
-                                    Прошла{slot.rawRoom ? `, ${slot.room || slot.rawRoom}` : ''}
-                                  </p>
-                                </div>
-                                <button onClick={() => editNote(slot)} className="icon-btn -mr-2" aria-label="Добавить заметку">
-                                  <Pencil className="h-4 w-4 text-mute" />
-                                </button>
-                              </div>
-                            </article>
                           ) : (
-                            <article className={`card relative min-w-0 flex-1 overflow-hidden ${isNow ? 'card-now' : ''}`}>
-                              <div className={`px-4 pt-3.5 ${isPast ? 'opacity-55' : ''}`}>
+                            <article className={`card relative min-w-0 flex-1 overflow-hidden ${isNow ? 'card-now' : ''} ${diff ? 'kgk-change-card' : ''}`}>
+                              <div className="px-4 pt-3 pb-2">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className={`text-[13px] font-medium ${isNow || isNext ? 'text-green' : 'text-mute'}`}>
                                     {formatPairTitle(slot.pairNumber, slot.label)}
-                                    {isNow ? ', идёт' : isNext ? ', следующая' : isPast ? ', прошла' : ''}
+                                    {isNow ? liveStatus.isHalfBreak?', перемена внутри пары':', идёт' : isNext ? ', следующая' : isPast ? ', прошла' : ''}
                                   </span>
                                   <button onClick={() => editNote(slot)} className="icon-btn -my-2 -mr-2" aria-label={note ? 'Изменить заметку' : 'Добавить заметку'}>
                                     <Pencil className="h-4 w-4 text-mute" />
                                   </button>
                                 </div>
-                                <h2 className="mt-1 text-[17px] font-semibold leading-snug">{slot.title}</h2>
-                                {diff && (
-                                  <p className="mt-2 rounded-xl bg-alert-soft px-3 py-1.5 text-[13px] text-alert">
-                                    <strong>{diff.badges.join(', ')}.</strong> {diff.summary}
-                                  </p>
-                                )}
-                                {slot.details.length > 0 && <p className="mt-1 text-sm text-mute">{slot.details.join(', ')}</p>}
-                                {(isNow || isNext) && slot.halves.length > 1 && (
-                                  <p className="mt-1 text-[13px] text-mute tabular-nums">
-                                    Половины: {slot.halves[0]} и {slot.halves[1]}{inner ? `, перемена ${inner[2]} мин` : ''}
-                                  </p>
-                                )}
-
-                                <div className="flex flex-wrap items-center gap-x-3">
-                                  {isTeacherMode
-                                    ? slot.groups?.map((grp) => (
-                                        <button key={grp} onClick={() => openGroupFromTeacher(grp)} className="link-btn">
-                                          <Users className="h-3.5 w-3.5" />{grp}
-                                        </button>
-                                      ))
-                                    : slot.teachers.map((t) => (
-                                        <button key={t} onClick={() => openTeacherInDir(t)} className="link-btn">
-                                          <User className="h-3.5 w-3.5" />{t}
-                                        </button>
-                                      ))}
-                                </div>
+                                <ExpandPanel title={slot.title} meta={[slot.timeSpan,slot.room||slot.rawRoom].filter(Boolean).join(' · ')}>
+                                  <div className="kgk-lesson-detail">
+                                    <p><strong className="text-ink">Время:</strong> {slot.timeSpan}</p>
+                                    {slot.details.length > 0 && <p className="mt-1">{slot.details.join(', ')}</p>}
+                                    {slot.halves.length > 1 && <p className="mt-1">Половины: {slot.halves.join(' и ')}{inner ? `, перемена ${inner[2]} мин` : ''}</p>}
+                                    <div className="mt-2">
+                                      <strong className="text-ink">{isTeacherMode?'Группы:':'Преподаватель:'}</strong>
+                                      {isTeacherMode ? (slot.groups?.length ? slot.groups.map(grp=><button key={grp} onClick={()=>openGroupFromTeacher(grp)} className="link-btn flex"><Users className="h-3.5 w-3.5 shrink-0"/>{grp}</button>) : ' не указано')
+                                        : slot.teachers.length ? slot.teachers.map(t=><button key={t} onClick={()=>openTeacherInDir(t)} className="link-btn flex"><User className="h-3.5 w-3.5 shrink-0"/>{t}</button>) : ' не указан'}
+                                    </div>
+                                    {slot.rawRoom ? <button onClick={()=>openRoomInDir(slot.rawRoom,slot.sourceBuilding ?? hint?.building ?? slot.building)} className={`room-tag ${isNow?'room-tag-now':''}`}><MapPin className="h-4 w-4 shrink-0"/><span>{slot.room||slot.rawRoom}</span>{hint?.building&&<span>{hint.building}</span>}</button> : <p className="mt-2">Аудитория не указана</p>}
+                                  </div>
+                                </ExpandPanel>
+                                {diff&&<p className="mt-2 rounded-xl bg-alert-soft px-3 py-1.5 text-[13px] text-alert"><strong>{diff.badges.join(', ')}.</strong> {diff.summary}</p>}
                               </div>
-
-                              {note && (
-                                <button onClick={() => editNote(slot)} className="mx-4 mb-2 block w-[calc(100%-2rem)] rounded-xl bg-soft px-3 py-2 text-left text-[13px]">
-                                  {note}
-                                </button>
-                              )}
-
-                              <div className="px-4 pb-3.5 pt-1">
-                                {slot.rawRoom ? (
-                                  <button onClick={() => openRoomInDir(slot.rawRoom)} className={`room-tag ${isNow ? 'room-tag-now' : ''}`}>
-                                    <MapPin className="h-4 w-4 shrink-0" />
-                                    <span className="font-semibold">{slot.room || slot.rawRoom}</span>
-                                    {hint?.building && <span className="opacity-75">{hint.building}</span>}
-                                  </button>
-                                ) : (
-                                  <span className="text-[13px] text-mute">Аудитория не указана</span>
-                                )}
-                              </div>
-                              {isNow && <div className="h-1.5 bg-soft"><div className="h-full bg-green" style={{ width: `${pct}%` }} /></div>}
+                              {note&&<button onClick={()=>editNote(slot)} className="mx-4 mb-2 block w-[calc(100%-2rem)] rounded-xl bg-soft px-3 py-2 text-left text-[13px]">{note}</button>}
+                              {isNow&&<div className="kgk-now-progress">
+                                <div className="kgk-now-progress-track" role="progressbar" aria-label="Прогресс пары" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span style={{width:pct+'%'}}/></div><span className="text-xs tabular-nums">{pct}%</span>
+                              </div>}
                             </article>
                           )}
                         </div>
@@ -1442,11 +1410,11 @@ export default function App() {
               <h1 className="page-title">Поиск</h1>
               <label className="search mt-3">
                 <Search className="h-5 w-5 text-mute" />
-                <input value={dirQuery} onChange={(e) => { setDirQuery(e.target.value); setSelectedDirEntry(null); }} maxLength={80} placeholder="Фамилия или аудитория" aria-label="Поиск преподавателя или аудитории" />
+                <input value={dirQuery} onChange={(e) => { setDirQuery(e.target.value); setSelectedDirEntry(null); }} maxLength={80} placeholder="Группа, преподаватель, кабинет" aria-label="Поиск групп, преподавателей и аудиторий" />
                 {dirQuery && <button onClick={() => setDirQuery('')} className="icon-btn -mr-3" aria-label="Очистить"><X className="h-4 w-4" /></button>}
               </label>
               <div className="scroll-x -mx-4 mt-3 flex gap-2 px-4">
-                {([['ALL', 'Все'], ['FREE_ROOMS', 'Без занятий по данным колледжа'], ['TEACHERS', 'Преподаватели'], ['ROOMS', 'Аудитории'], ['BUILDING_1', `Корпус 1 (${campusStats.k1})`], ['BUILDING_2', `Корпус 2 (${campusStats.k2})`]] as Array<[DirFilter, string]>).map(([key, label]) => (
+                {([['ALL', 'Все'], ['GROUPS','Группы'], ['FREE_ROOMS', 'Без занятий по данным колледжа'], ['TEACHERS', 'Преподаватели'], ['ROOMS', 'Аудитории'], ['BUILDING_1', `Корпус 1 (${campusStats.k1})`], ['BUILDING_2', `Корпус 2 (${campusStats.k2})`]] as Array<[DirFilter, string]>).map(([key, label]) => (
                   <button key={key} onClick={() => setDirFilter(key)} className="chip" aria-pressed={dirFilter === key}>{label}</button>
                 ))}
               </div>
@@ -1460,18 +1428,25 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  <p className="mb-2 mt-4 font-semibold">{canSuggestRooms(schedule) ? 'Без занятий по опубликованным данным: '+freeRooms.length : 'Нет актуальных данных для проверки кабинетов'}</p>
-                  <div className="grid grid-cols-3 gap-2">
+                  <p className="mb-2 mt-4 font-semibold">{canShowFreeRoomList(schedule,nowDate) ? 'Без занятий на выбранной паре: '+freeRooms.length : 'Нет актуальных данных для проверки кабинетов'}</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {freeRooms.map((fr) => (
-                      <button key={fr.room} onClick={() => openRoomInDir(fr.room)} className="card px-2 py-3 text-center">
-                        <span className="block truncate font-semibold">{fr.room}</span>
+                      <button key={fr.room+"|"+fr.building} onClick={()=>{const match=directory.rooms.find(r=>roomKey(r.name)===roomKey(fr.room)&&buildingKey(r.building)===buildingKey(fr.building)); if(match){setSelectedDirEntry(match);}else{openRoomInDir(fr.room,fr.building);}}} className="card px-2 py-3 text-center">
+                        <span className="block font-semibold">{fr.room.split(" · ")[0]}</span>
                         <span className="block text-xs text-mute">{fr.building || 'корпус не указан'}</span>
+                        <span className="kgk-room-countdown">Сейчас: {roomAvailability(schedule,fr.room,fr.building,nowDate).label}</span>
                       </button>
                     ))}
                   </div>
                 </div>
               ) : (
                 <>
+                  {filteredSearchGroups.length>0&&<section className="mt-5">
+                    <h2 className="mb-2 font-semibold">Группы <span className="font-normal text-mute">{filteredSearchGroups.length}</span></h2>
+                    <div className="card divide-y divide-line">{filteredSearchGroups.map(g=><button key={g} onClick={()=>{openGroupFromTeacher(g);window.scrollTo(0,0)}} className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left">
+                      <span className="avatar"><Users className="h-4 w-4"/></span><span className="min-w-0 flex-1 font-medium">{g}</span><ArrowRight className="h-4 w-4 text-mute"/>
+                    </button>)}</div>
+                  </section>}
                   {[
                     { title: 'Преподаватели', items: filteredTeachers, Icon: User, prefix: 'Пары' },
                     { title: 'Аудитории', items: filteredRooms, Icon: Building2, prefix: 'Обычные пары' },
@@ -1484,8 +1459,9 @@ export default function App() {
                             <button key={e.id} onClick={() => setSelectedDirEntry(e)} className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left">
                               <span className="avatar"><Icon className="h-4 w-4" /></span>
                               <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[15px] font-medium">{e.name}</span>
+                                <span className="block truncate text-[15px] font-medium">{e.name}{!e.isTeacher && e.building && !e.name.includes(e.building) ? ' · '+e.building:''}</span>
                                 <span className="block truncate text-[13px] text-mute">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ') || 'нет в таблице'}</span>
+                                {!e.isTeacher && <span className="kgk-room-countdown">Сейчас: {roomAvailability(schedule,e.name,e.building,nowDate).label}</span>}
                               </span>
                               <ArrowRight className="h-4 w-4 text-mute" />
                             </button>
@@ -1494,7 +1470,7 @@ export default function App() {
                       </section>
                     ) : null,
                   )}
-                  {filteredTeachers.length + filteredRooms.length === 0 && <p className="card mt-4 p-5 text-center text-sm text-mute">Ничего не найдено. Попробуйте только фамилию или номер аудитории.</p>}
+                  {filteredSearchGroups.length + filteredTeachers.length + filteredRooms.length === 0 && <p className="card mt-4 p-5 text-center text-sm text-mute">Ничего не найдено. Попробуйте номер группы, фамилию или номер аудитории.</p>}
                 </>
               )}
             </div>
@@ -1506,11 +1482,11 @@ export default function App() {
               <ol className="card mt-3 overflow-hidden">
                 {(schedule?.bells ?? []).map((bell, idx, arr) => {
                   const span = parseSpanMinutes(bell.timeSpan);
-                  const active = span ? effectiveNowMins >= span[0] && effectiveNowMins < span[1] : false;
+                  const active = isToday && span ? effectiveNowMins >= span[0] && effectiveNowMins < span[1] : false;
                   const inner = getInnerBreak(bell.halves);
                   const next = arr[idx + 1];
                   const gap = next ? computeBreakBetween(bell.timeSpan, next.timeSpan) : null;
-                  const gapNow = gap !== null && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1];
+                  const gapNow = isToday && gap !== null && effectiveNowMins >= gap[0] && effectiveNowMins < gap[1];
                   return (
                     <li key={`${bell.pairNumber}-${idx}`}>
                       <div className={`flex items-center gap-4 px-4 py-3.5 ${active ? 'bg-green-soft' : ''}`}>
@@ -1548,9 +1524,10 @@ export default function App() {
       </div>
 
       {selectedDirEntry && (
-        <Sheet title={selectedDirEntry.name} subtitle={selectedDirEntry.isTeacher ? 'Преподаватель' : 'Аудитория'} onClose={() => setSelectedDirEntry(null)}>
+        <Sheet title={selectedDirEntry.name} subtitle={selectedDirEntry.isTeacher ? 'Преподаватель' : ['Аудитория',selectedDirEntry.building].filter(Boolean).join(' · ')} onClose={() => setSelectedDirEntry(null)}>
           <div className="divide-y divide-line">
-            {!selectedDirEntry.isTeacher && (schedule?.session?.calendar?.events??[]).filter(e=>e.dateIso===viewDate && e.room && selectedDirEntry.name.split(' · ')[0]===e.room && (!e.building || selectedDirEntry.building===e.building)).map((e,i)=><p key={i} className="py-2 text-sm"><strong>Сессия{e.start?' · '+e.start:''}</strong>: {e.title} · {e.group}{e.end?' · до '+e.end:' · время окончания не опубликовано'}</p>)}
+            {!selectedDirEntry.isTeacher && <p className="pb-3 text-sm font-medium">{roomAvailability(schedule,selectedDirEntry.name,selectedDirEntry.building,nowDate).label}</p>}
+            {!selectedDirEntry.isTeacher && (schedule?.session?.calendar?.events??[]).filter(e=>e.dateIso===viewDate && e.room && roomKey(selectedDirEntry.name)===roomKey(e.room) && (!e.building || buildingKey(selectedDirEntry.building)===buildingKey(e.building))).map((e,i)=><p key={i} className="py-2 text-sm"><strong>Сессия{e.start?' · '+e.start:''}</strong>: {e.title} · {e.group}{e.end?' · до '+e.end:' · время окончания не опубликовано'}</p>)}
             {(schedule?.bells ?? []).map((bell) => {
               const exams=!selectedDirEntry.isTeacher ? roomSessionAt(schedule,selectedDirEntry.name,selectedDirEntry.building,bell.timeSpan) : [];
               const matches = selectedDirEntry.slots.filter((s) => s.pairNumber === bell.pairNumber);
@@ -1561,7 +1538,7 @@ export default function App() {
                     <div className="text-xs text-mute">{formatPairCode(bell.pairNumber, bell.label).replace(/^0/, '')}{bell.pairNumber ? ' пара' : ''}</div>
                   </div>
                   {matches.length === 0 ? (
-                    <span className="text-sm text-mute">{exams.length ? 'Сессия: '+exams.map(e=>e.group+(e.start?' с '+e.start:'')).join(', ')+'; проверьте время окончания' : selectedDirEntry.isTeacher ? 'Нет обычных пар в таблице' : canSuggestRooms(schedule) ? 'Нет занятий в опубликованных данных' : 'Занятость не подтверждена'}</span>
+                    <span className="text-sm text-mute">{exams.length ? 'Сессия: '+exams.map(e=>e.group+(e.start?' с '+e.start:'')).join(', ')+'; проверьте время окончания' : selectedDirEntry.isTeacher ? 'Нет обычных пар в таблице' : verifiedFreeRooms(schedule,bell.pairNumber,nowDate).some(r=>roomKey(r.room)===roomKey(selectedDirEntry!.name)&&buildingKey(r.building)===buildingKey(selectedDirEntry!.building)) ? 'Нет занятий в опубликованных данных' : 'Занятость не подтверждена'}</span>
                   ) : (
                     <div className="flex-1 space-y-2">
                       {matches.map((m, i) => (

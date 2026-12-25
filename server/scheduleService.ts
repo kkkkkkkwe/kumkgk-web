@@ -9,6 +9,10 @@ interface BellPeriod {
 }
 
 interface LessonSlot {
+  /** Missing HTML cell, not a published empty slot. */
+  sourceIncomplete?: boolean;
+  /** If the display corpus is inferred/different, the corpus actually published; blank means unknown. */
+  sourceBuilding?: string;
   pairNumber: number;
   timeSpan: string;
   halves: string[];
@@ -270,16 +274,18 @@ export function parseScheduleHtml(html: string, today = localIso(new Date())) {
   const bells: BellPeriod[] = [];
   let columnMetas: ColumnMeta[] = [];
   let groups: Record<string, LessonSlot[]> = Object.create(null);
-  const days: {dateIso:string;dateText:string;weekdayText:string;bells:BellPeriod[];groups:Record<string,LessonSlot[]>}[] = [];
+  const days: {dateIso:string;dateText:string;weekdayText:string;bells:BellPeriod[];groups:Record<string,LessonSlot[]>;sourceIncomplete?:boolean}[] = [];
+  let missingGroupRow=false;
   let section: ReturnType<typeof sectionDate> = null;
   const finish = () => {
     const key = section ?? (tables.length===1 && dateIso ? {dateIso,dateText,weekdayText} : null);
     if(key && Object.keys(groups).length){
       const same=days.find(d=>d.dateIso===key.dateIso);
-      if(same) Object.assign(same.groups,groups);
-      else days.push({...key,bells:[...(bells.length?bells:DEFAULT_BELLS)],groups});
+      if(same) { Object.assign(same.groups,groups); if(missingGroupRow) same.sourceIncomplete=true; }
+      else days.push({...key,bells:[...(bells.length?bells:DEFAULT_BELLS)],groups,...(missingGroupRow?{sourceIncomplete:true}:{})});
     }
     groups = Object.create(null);
+    missingGroupRow=false;
   };
   const dashRe = /^[-–—.\s]*$/;
 
@@ -289,7 +295,11 @@ export function parseScheduleHtml(html: string, today = localIso(new Date())) {
     const cellMatches = (rowHtml.childNodes ?? []).filter(node => node.tagName === 'th' || node.tagName === 'td').slice(0, 30);
     const markedDate = sectionDate(stripTags(cellMatches[0]));
     if (markedDate) { finish(); section = markedDate; continue; }
-    if (cellMatches.length < 2) continue;
+    if (cellMatches.length < 2) {
+      // A dangling group-name row cannot certify that this day's rooms are free.
+      if(cellMatches.length===1 && /^[0-9]+[\p{L}\p{N}]+[-.]\d{2}$/u.test(normGroup(stripTags(cellMatches[0])))) missingGroupRow=true;
+      continue;
+    }
 
     const firstCellText = stripTags(cellMatches[0]);
     if (!firstCellText || firstCellText.toLowerCase() === 'группа') {
@@ -368,6 +378,7 @@ export function parseScheduleHtml(html: string, today = localIso(new Date())) {
 
       if (lines.length === 0 || dashRe.test(rawJoined)) {
         slots.push({
+          ...(!cellHtml ? {sourceIncomplete:true} : {}),
           pairNumber: meta.pairNumber,
           timeSpan: bell?.timeSpan ?? '',
           halves: bell?.halves ?? [],
@@ -417,6 +428,9 @@ export function parseScheduleHtml(html: string, today = localIso(new Date())) {
 
       const title = (textFragments[0] ?? (teachers.length > 0 ? 'Занятие' : rawJoined)).slice(0, 200);
       const details = textFragments.slice(1, 6);
+      // Keep old display fields; room availability must not treat a corpus inferred by number as confirmed.
+      const publishedCorpora=[...new Set([...rawJoined.matchAll(/кор(?:п(?:ус(?:е|а)?)?)?\.?\s*№?\s*(\d+)/giu)].map(m=>'Корпус '+m[1]))];
+      const sourceBuilding=publishedCorpora.length===1 ? publishedCorpora[0] : '';
       const combinedRawRoom = (rawRoom || [room, building].filter(Boolean).join(' · ')).slice(0, 100);
 
       slots.push({
@@ -429,6 +443,7 @@ export function parseScheduleHtml(html: string, today = localIso(new Date())) {
         room,
         building,
         rawRoom: combinedRawRoom,
+        ...(sourceBuilding!==building?{sourceBuilding}:{}),
         isEmpty: false,
         isCustomTime,
         label: slotLabel,
