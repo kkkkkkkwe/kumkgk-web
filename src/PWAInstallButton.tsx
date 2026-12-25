@@ -186,9 +186,8 @@ export const OfflineIndicator: React.FC<{ colors: ThemeTokens; hasCachedData: bo
 
   return (
     <div
-      className="fixed left-4 right-4 z-40 mx-auto flex max-w-md items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium shadow-lg"
+      className="kgk-offline-notice mb-2 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium" role="status"
       style={{
-        bottom: 'calc(6rem + env(safe-area-inset-bottom))',
         backgroundColor: c.surface,
         borderColor: c.accent,
         color: c.text,

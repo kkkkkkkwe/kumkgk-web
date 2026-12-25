@@ -54,7 +54,7 @@ export function PullRefresh({surface,refresh,loading,error}:{surface:RefObject<H
     const reset=()=>{s=null;setAmount(0);};
     const start=(event:TouchEvent)=>{
       reset();
-      if(latest.current.loading || window.scrollY>2 || event.touches.length!==1) return;
+      if(latest.current.loading || node.scrollTop>2 || event.touches.length!==1) return;
       const target=event.target;
       if(!(target instanceof Element) || target.closest('button,a,input,select,textarea,[role="button"],[contenteditable],.scroll-x,.kgk-rail-scroll')) return;
       const p=event.touches[0];
@@ -63,7 +63,7 @@ export function PullRefresh({surface,refresh,loading,error}:{surface:RefObject<H
     };
     const move=(event:TouchEvent)=>{
       if(!s)return;
-      if(event.touches.length!==1 || event.touches[0].identifier!==s.id || (!s.claimed && window.scrollY>2)){reset();return;}
+      if(event.touches.length!==1 || event.touches[0].identifier!==s.id || (!s.claimed && node.scrollTop>2)){reset();return;}
       const p=event.touches[0], dx=p.clientX-s.x,dy=p.clientY-s.y;
       if(!s.claimed) {
         const intent=pullIntent(dx,dy);
@@ -89,7 +89,7 @@ export function PullRefresh({surface,refresh,loading,error}:{surface:RefObject<H
   },[surface]);
   return <div className="kgk-refresh-strip">
     <div className="kgk-pull-handle">
-      <span className="kgk-pull-status" role="status">{loading?<><RefreshCw size={15} className="animate-spin"/>Обновляем…</>:error?<><RefreshCw size={15}/>Не удалось обновить</>:<><ArrowDown size={15} className={amount>=1?'kgk-pulled':''}/>{amount>=1?'Отпустите для обновления':amount>0?'Потяните чуть ниже':'Потяните вниз для обновления'}</>}</span>
+      <span className="kgk-pull-status" role="status">{loading?<><RefreshCw size={15} className="animate-spin"/>Обновляем…</>:error?<><RefreshCw size={15}/>Не удалось обновить</>:<><ArrowDown size={15} className={amount>=1?'kgk-pulled':''}/>{amount>=1?'Отпустите для обновления':amount>0?'Потяните чуть ниже':'Потяните вниз'}</>}</span>
       {amount>0 && <span className="kgk-pull-meter" aria-hidden="true" style={{transform:'scaleX('+Math.min(amount,1)+')'}}/>}
     </div>
     <button type="button" className="kgk-refresh-button" disabled={loading} onClick={()=>void refresh()} aria-label="Обновить данные сейчас"><RefreshCw size={15} aria-hidden="true"/><span>Обновить</span></button>

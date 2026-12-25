@@ -217,6 +217,7 @@ export default function App() {
   );
   const [notesMap, setNotesMap] = useState<Record<string, string>>(() => readNotesMap('kgk_notes'));
   const [activeTab, setActiveTab] = useState<AppTab>('SCHEDULE');
+  useEffect(()=>{mainRef.current?.scrollTo(0,0);},[activeTab]);
   const [showGroupSheet, setShowGroupSheet] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [palette, setPalette] = useState(readPalette);
@@ -792,6 +793,11 @@ export default function App() {
     copyText('day_schedule', [header, ...lines].join('\n'));
   };
 
+  useEffect(()=>{
+    if(schedule?.bells.length&&!schedule.bells.some(b=>b.pairNumber===selectedFreePair)){
+      setSelectedFreePair(schedule.bells[0].pairNumber);
+    }
+  },[schedule,selectedFreePair]);
   const freeRooms = useMemo(() => {
     if (dirFilter !== 'FREE_ROOMS') return [];
     const q = dirQuery.trim().toLowerCase();
@@ -958,7 +964,8 @@ export default function App() {
   };
   const scrollToPair = (pair: number) => {
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document.getElementById(`pair-${pair}`)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    const item=document.getElementById(`pair-${pair}`), pane=mainRef.current;
+    if(item&&pane) pane.scrollTo({top:pane.scrollTop+item.getBoundingClientRect().top-pane.getBoundingClientRect().top-12,behavior:reduce?'auto':'smooth'});
   };
   const editNote = (slot: (typeof visibleSlots)[number]) => {
     const key = `${notePrefix}_${slot.pairNumber}`;
@@ -971,7 +978,7 @@ export default function App() {
 
   return (
     <div
-      className="relative min-h-[100dvh] text-ink"
+      className="kgk-app relative text-ink"
       data-photo={bgImage ? 'on' : undefined}
       style={{ backgroundColor: bgImage ? 'transparent' : 'var(--bg)' }}
     >
@@ -992,13 +999,13 @@ export default function App() {
         </div>
       )}
 
-      <div className="kgk-shell relative z-10 mx-auto flex min-h-[100dvh] max-w-xl flex-col">
+      <div className="kgk-shell relative z-10 mx-auto">
         <header
-          className="app-header sticky top-0 z-30 px-4 pb-2.5"
-          style={{ backgroundColor: 'var(--header)', paddingTop: 'calc(0.65rem + env(safe-area-inset-top))', backdropFilter: 'blur(14px)' }}
+          className="app-header kgk-header z-30 px-4"
+          style={{ backgroundColor: 'var(--header)', paddingTop: 'calc(0.5rem + env(safe-area-inset-top))', backdropFilter: 'blur(14px)' }}
         >
           <div className="flex items-center gap-3">
-            <img src="/gerb.png" alt="Герб ГАПОУ КГК" className="h-11 w-auto shrink-0" />
+            <img src="/gerb.png" alt="Герб ГАПОУ КГК" className="kgk-header-logo w-auto shrink-0" />
             <button onClick={openPicker} className="min-w-0 flex-1 text-left" aria-label="Сменить группу или преподавателя">
               <span className="flex items-center gap-1.5">
                 <span className={`truncate font-display font-semibold ${isTeacherMode ? 'text-base' : 'text-lg'}`}>
@@ -1019,8 +1026,9 @@ export default function App() {
           </div>
         </header>
 
-        <main ref={mainRef} className="kgk-main flex-1 px-4 pt-2">
+        <main ref={mainRef} className="kgk-main px-4 pt-2">
           <PullRefresh surface={mainRef} refresh={()=>loadSchedule(false)} loading={loading} error={error} />
+          <OfflineIndicator colors={c} hasCachedData={Boolean(schedule)} />
           {import.meta.env.DEV && (
             <div className="card mb-3 flex flex-wrap items-center gap-2 p-3">
               <button
@@ -1107,8 +1115,8 @@ export default function App() {
           )}
 
           {schedule && <>
-            <DateRail dates={railDates} value={viewDate} today={todayIso} onChange={pickDate} />
-            {(schedule.stale || !schedule.session || schedule.session.status!=='current') && <p role="status" className="card mb-3 px-4 py-2 text-sm">{schedule.ordinaryUnavailable && !schedule.fetchedAtMs ? 'Обычное расписание недоступно; сведения о сессии показаны отдельно' : schedule.stale ? 'Сохранённая копия расписания' : 'Сведения о сессии не обновлены'}. {schedule.fetchedAtMs ? 'Последняя загрузка пар: '+new Date(schedule.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+' (Кумертау).' : 'Время обновления неизвестно.'} {schedule.session?.status==='stale' && schedule.session.fetchedAtMs ? 'Последняя загрузка сессии: '+new Date(schedule.session.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+'. ' : ''}Занятость кабинетов не подтверждена.</p>}
+            {activeTab==='SCHEDULE' && <DateRail dates={railDates} value={viewDate} today={todayIso} onChange={pickDate} />}
+            {(schedule.stale || !schedule.session || schedule.session.status!=='current') && <p role="status" className="kgk-data-notice card mb-2 px-3 py-2 text-sm">{schedule.ordinaryUnavailable && !schedule.fetchedAtMs ? 'Обычное расписание недоступно; сведения о сессии показаны отдельно' : schedule.stale ? 'Сохранённая копия расписания' : 'Сведения о сессии не обновлены'}. {schedule.fetchedAtMs ? 'Последняя загрузка пар: '+new Date(schedule.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+' (Кумертау).' : 'Время обновления неизвестно.'} {schedule.session?.status==='stale' && schedule.session.fetchedAtMs ? 'Последняя загрузка сессии: '+new Date(schedule.session.fetchedAtMs).toLocaleString('ru-RU',{timeZone:'Asia/Yekaterinburg'})+'. ' : ''}Занятость кабинетов не подтверждена.</p>}
           </>}
           {activeTab === 'SCHEDULE' && schedule && (
             <SwipeDay dates={railDates} value={viewDate} onChange={pickDate}>
@@ -1358,8 +1366,8 @@ export default function App() {
           )}
 
           {activeTab === 'GROUPS' && (
-            <div>
-              <h1 className="page-title">Группы</h1>
+            <div className="kgk-group-page">
+              <div className="kgk-title-row"><h1 className="page-title">Группы</h1>{schedule&&<DateRail compact dates={railDates} value={viewDate} today={todayIso} onChange={pickDate}/>}</div>
               <label className="search mt-3">
                 <Search className="h-5 w-5 text-mute" />
                 <input value={groupQuery} onChange={(e) => setGroupQuery(e.target.value)} maxLength={80} placeholder="Например, 1ТОР-25" aria-label="Найти группу" />
@@ -1384,7 +1392,7 @@ export default function App() {
                         return (
                           <div key={g} className={`card relative ${g === activeGroup ? 'card-now' : ''}`}>
                             <button
-                              onClick={() => { selectGroup(g); switchRole('STUDENT'); setActiveTab('SCHEDULE'); window.scrollTo(0, 0); }}
+                              onClick={() => { selectGroup(g); switchRole('STUDENT'); setActiveTab('SCHEDULE'); mainRef.current?.scrollTo(0, 0); }}
                               className="block w-full p-3.5 text-left"
                             >
                               <span className="block truncate pr-7 text-[17px] font-semibold">{g}</span>
@@ -1406,32 +1414,34 @@ export default function App() {
           )}
 
           {activeTab === 'DIRECTORY' && (
-            <div>
-              <h1 className="page-title">Поиск</h1>
+            <div className="kgk-directory-page">
+              <div className="kgk-title-row"><h1 className="page-title">Поиск</h1>{schedule&&<DateRail compact dates={railDates} value={viewDate} today={todayIso} onChange={pickDate}/>}</div>
               <label className="search mt-3">
                 <Search className="h-5 w-5 text-mute" />
                 <input value={dirQuery} onChange={(e) => { setDirQuery(e.target.value); setSelectedDirEntry(null); }} maxLength={80} placeholder="Группа, преподаватель, кабинет" aria-label="Поиск групп, преподавателей и аудиторий" />
                 {dirQuery && <button onClick={() => setDirQuery('')} className="icon-btn -mr-3" aria-label="Очистить"><X className="h-4 w-4" /></button>}
               </label>
-              <div className="scroll-x -mx-4 mt-3 flex gap-2 px-4">
-                {([['ALL', 'Все'], ['GROUPS','Группы'], ['FREE_ROOMS', 'Без занятий по данным колледжа'], ['TEACHERS', 'Преподаватели'], ['ROOMS', 'Аудитории'], ['BUILDING_1', `Корпус 1 (${campusStats.k1})`], ['BUILDING_2', `Корпус 2 (${campusStats.k2})`]] as Array<[DirFilter, string]>).map(([key, label]) => (
-                  <button key={key} onClick={() => setDirFilter(key)} className="chip" aria-pressed={dirFilter === key}>{label}</button>
+              <div className="kgk-filter-bar" role="group" aria-label="Категории поиска">
+                {([['ALL','Все'],['GROUPS','Группы'],['TEACHERS','Преподаватели'],['ROOMS','Аудитории'],['FREE_ROOMS','Свободные']] as Array<[DirFilter,string]>).map(([key,label])=>(
+                  <button type="button" key={key} className="kgk-filter-tab" aria-pressed={dirFilter===key || (key==='ROOMS' && (dirFilter==='BUILDING_1'||dirFilter==='BUILDING_2'))} onClick={()=>{setDirFilter(key);setSelectedDirEntry(null)}}>{label}</button>
                 ))}
               </div>
+              {(dirFilter==='ROOMS'||dirFilter==='BUILDING_1'||dirFilter==='BUILDING_2')&&<div className="kgk-campus-bar" role="group" aria-label="Корпуса">
+                {([['ROOMS','Все корпуса'],['BUILDING_1',`Корпус 1 · ${campusStats.k1}`],['BUILDING_2',`Корпус 2 · ${campusStats.k2}`]] as Array<[DirFilter,string]>).map(([key,label])=><button type="button" key={key} className="kgk-campus-tab" aria-pressed={dirFilter===key} onClick={()=>setDirFilter(key)}>{label}</button>)}
+              </div>}
+
 
               {dirFilter === 'FREE_ROOMS' ? (
                 <div className="mt-4">
-                  <div className="scroll-x -mx-4 flex gap-2 px-4">
-                    {(schedule?.bells ?? []).map((b) => (
-                      <button key={b.pairNumber} onClick={() => setSelectedFreePair(b.pairNumber)} className="chip" aria-pressed={selectedFreePair === b.pairNumber}>
-                        {formatPairTitle(b.pairNumber, b.label)}
-                      </button>
-                    ))}
+                  <div className="kgk-free-toolbar"><label htmlFor="kgk-free-pair" className="text-sm font-semibold">Пара</label>
+                    <select id="kgk-free-pair" value={selectedFreePair} onChange={e=>setSelectedFreePair(Number(e.target.value))} disabled={!schedule?.bells.length}>
+                      {(schedule?.bells ?? []).map(b=><option key={b.pairNumber} value={b.pairNumber}>{formatPairTitle(b.pairNumber,b.label)} · {b.timeSpan}</option>)}
+                    </select>
                   </div>
-                  <p className="mb-2 mt-4 font-semibold">{canShowFreeRoomList(schedule,nowDate) ? 'Без занятий на выбранной паре: '+freeRooms.length : 'Нет актуальных данных для проверки кабинетов'}</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <p className="kgk-free-status mb-2 mt-3 font-semibold" role="status">{canShowFreeRoomList(schedule,nowDate) ? <><span>Без занятий по данным колледжа на выбранной паре</span><strong className="text-green tabular-nums">{freeRooms.length}</strong></> : 'Нет актуальных данных для проверки кабинетов'}</p>
+                  <div className="kgk-free-grid">
                     {freeRooms.map((fr) => (
-                      <button key={fr.room+"|"+fr.building} onClick={()=>{const match=directory.rooms.find(r=>roomKey(r.name)===roomKey(fr.room)&&buildingKey(r.building)===buildingKey(fr.building)); if(match){setSelectedDirEntry(match);}else{openRoomInDir(fr.room,fr.building);}}} className="card px-2 py-3 text-center">
+                      <button key={fr.room+"|"+fr.building} onClick={()=>{const match=directory.rooms.find(r=>roomKey(r.name)===roomKey(fr.room)&&buildingKey(r.building)===buildingKey(fr.building)); if(match){setSelectedDirEntry(match);}else{openRoomInDir(fr.room,fr.building);}}} className="kgk-free-card">
                         <span className="block font-semibold">{fr.room.split(" · ")[0]}</span>
                         <span className="block text-xs text-mute">{fr.building || 'корпус не указан'}</span>
                         <span className="kgk-room-countdown">Сейчас: {roomAvailability(schedule,fr.room,fr.building,nowDate).label}</span>
@@ -1441,26 +1451,26 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  {filteredSearchGroups.length>0&&<section className="mt-5">
-                    <h2 className="mb-2 font-semibold">Группы <span className="font-normal text-mute">{filteredSearchGroups.length}</span></h2>
-                    <div className="card divide-y divide-line">{filteredSearchGroups.map(g=><button key={g} onClick={()=>{openGroupFromTeacher(g);window.scrollTo(0,0)}} className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left">
+                  {filteredSearchGroups.length>0&&<section className="kgk-result-section">
+                    <div className="kgk-section-heading"><h2>Группы <span>{filteredSearchGroups.length}</span></h2>{dirFilter==='ALL'&&!dirQuery.trim()&&filteredSearchGroups.length>4&&<button type="button" onClick={()=>setDirFilter('GROUPS')}>Все группы</button>}</div>
+                    <div className="kgk-result-list">{(dirFilter==='ALL'&&!dirQuery.trim()?filteredSearchGroups.slice(0,4):filteredSearchGroups).map(g=><button key={g} onClick={()=>{openGroupFromTeacher(g);mainRef.current?.scrollTo(0,0)}} className="kgk-result-row">
                       <span className="avatar"><Users className="h-4 w-4"/></span><span className="min-w-0 flex-1 font-medium">{g}</span><ArrowRight className="h-4 w-4 text-mute"/>
                     </button>)}</div>
                   </section>}
                   {[
-                    { title: 'Преподаватели', items: filteredTeachers, Icon: User, prefix: 'Пары' },
-                    { title: 'Аудитории', items: filteredRooms, Icon: Building2, prefix: 'Обычные пары' },
-                  ].map(({ title, items, Icon, prefix }) =>
+                    { title: 'Преподаватели', items: filteredTeachers, Icon: User, prefix: 'Пары', filter:'TEACHERS' as DirFilter },
+                    { title: 'Аудитории', items: filteredRooms, Icon: Building2, prefix: 'Обычные пары', filter:'ROOMS' as DirFilter },
+                  ].map(({ title, items, Icon, prefix, filter }) =>
                     items.length > 0 ? (
-                      <section key={title} className="mt-5">
-                        <h2 className="mb-2 font-semibold">{title} <span className="font-normal text-mute">{items.length}</span></h2>
-                        <div className="card divide-y divide-line">
-                          {items.map((e) => (
-                            <button key={e.id} onClick={() => setSelectedDirEntry(e)} className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left">
+                      <section key={title} className="kgk-result-section">
+                        <div className="kgk-section-heading"><h2>{title} <span>{items.length}</span></h2>{dirFilter==='ALL'&&!dirQuery.trim()&&items.length>4&&<button type="button" onClick={()=>setDirFilter(filter)}>Все</button>}</div>
+                        <div className="kgk-result-list">
+                          {(dirFilter==='ALL'&&!dirQuery.trim()?items.slice(0,4):items).map((e) => (
+                            <button key={e.id} onClick={() => setSelectedDirEntry(e)} className="kgk-result-row">
                               <span className="avatar"><Icon className="h-4 w-4" /></span>
                               <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[15px] font-medium">{e.name}{!e.isTeacher && e.building && !e.name.includes(e.building) ? ' · '+e.building:''}</span>
-                                <span className="block truncate text-[13px] text-mute">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ') || 'нет в таблице'}</span>
+                                <span className="kgk-result-name">{e.name}{!e.isTeacher && e.building && !e.name.includes(e.building) ? ' · '+e.building:''}</span>
+                                <span className="kgk-result-meta">{prefix}: {[...new Set(e.slots.map((s) => formatPairCode(s.pairNumber, s.label).replace(/^0/, '')))].join(', ') || 'нет в таблице'}</span>
                                 {!e.isTeacher && <span className="kgk-room-countdown">Сейчас: {roomAvailability(schedule,e.name,e.building,nowDate).label}</span>}
                               </span>
                               <ArrowRight className="h-4 w-4 text-mute" />
@@ -1477,8 +1487,8 @@ export default function App() {
           )}
 
           {activeTab === 'BELLS' && (
-            <div>
-              <h1 className="page-title">Звонки</h1>
+            <div className="kgk-bells-page">
+              <div className="kgk-title-row"><h1 className="page-title">Звонки</h1>{schedule&&<DateRail compact dates={railDates} value={viewDate} today={todayIso} onChange={pickDate}/>}</div>
               <ol className="card mt-3 overflow-hidden">
                 {(schedule?.bells ?? []).map((bell, idx, arr) => {
                   const span = parseSpanMinutes(bell.timeSpan);
@@ -1519,7 +1529,7 @@ export default function App() {
         <SectionNav active={activeTab} onSelect={tab=>{
           setActiveTab(tab);
           if(tab==='SCHEDULE') setPickedDate(null);
-          window.scrollTo(0,0);
+          mainRef.current?.scrollTo(0,0);
         }} />
       </div>
 
@@ -1733,7 +1743,6 @@ export default function App() {
         </Sheet>
       )}
 
-      <OfflineIndicator colors={c} hasCachedData={Boolean(schedule)} />
     </div>
   );
 }

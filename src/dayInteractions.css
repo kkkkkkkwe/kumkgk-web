@@ -15,8 +15,10 @@
 .kgk-now-progress { display:flex; align-items:center; gap:.45rem; color:var(--green); margin:.4rem 1rem .75rem; }
 .kgk-now-progress-track { flex:1; height:.38rem; border-radius:999px; overflow:hidden; background:var(--soft); }
 .kgk-now-progress-track > span { display:block;height:100%;background:var(--green);border-radius:999px;transition:width 150ms ease; }
-.kgk-weekly { padding:.45rem .8rem; }
-.kgk-week-panel .kgk-class-toggle { padding:.4rem .1rem; }
+.kgk-weekly { padding:.2rem .65rem; }
+.kgk-week-panel .kgk-class-toggle { padding:.12rem .1rem; min-height:40px; }
+.kgk-week-panel .kgk-class-toggle > span { display:flex; align-items:center; flex-wrap:wrap; gap:.15rem .65rem; }
+.kgk-week-panel .kgk-class-toggle .kgk-card-meta { margin:0; font-size:.72rem; }
 .kgk-week-list { display:flex; flex-direction:column; gap:4px; padding:.2rem 0 .4rem; }
 .kgk-week-day { display:grid; width:100%; grid-template-columns:76px minmax(0,1fr); align-items:center; gap:.6rem; padding:.55rem .65rem; border-radius:9px; text-align:left; font-size:.86rem; }
 .kgk-week-day[aria-current=date] { background:var(--green-soft); color:var(--green); }
@@ -24,14 +26,15 @@
 .kgk-week-date { display:flex; flex-direction:column; align-items:flex-start; font-size:.69rem; text-transform:capitalize; }
 .kgk-week-date strong { font-size:1.05rem; font-variant-numeric:tabular-nums; }
 .kgk-week-summary { font-size:.76rem; color:var(--mute); display:block; line-height:1.4; overflow-wrap:anywhere; }
-.kgk-refresh-strip { display:flex; align-items:center; justify-content:space-between; min-height:34px; margin:-.15rem 0 .4rem; padding:0 .25rem; gap:.3rem; color:var(--mute); }
+.kgk-refresh-strip { display:flex; align-items:center; justify-content:space-between; min-height:25px; margin:-.1rem 0 .15rem; padding:0 .25rem; gap:.3rem; color:var(--mute); }
 .kgk-pull-handle { flex:1; position:relative; touch-action:none; }
-.kgk-pull-status { font-size:.73rem; display:flex; align-items:center; gap:.35rem; padding:.35rem 0; min-height:30px; }
+.kgk-pull-status { font-size:.73rem; display:flex; align-items:center; gap:.35rem; padding:.18rem 0; min-height:22px; }
 .kgk-pull-status svg,.kgk-refresh-button svg { flex:none; }
 .kgk-pulled { transform:rotate(180deg); color:var(--green); }
 .kgk-pull-meter { position:absolute; bottom:0; left:0; width:100%; height:2px; border-radius:2px; background:var(--green); transform-origin:left; }
-.kgk-refresh-button { font-size:.73rem; color:var(--green); display:flex; gap:.25rem; align-items:center; padding:.4rem; min-height:36px; border-radius:8px; }
+.kgk-refresh-button { font-size:.73rem; color:var(--green); display:flex; gap:.25rem; align-items:center; padding:.25rem .4rem; min-height:27px; border-radius:8px; }
 .kgk-room-countdown { display:block; font-size:.74rem; margin-top:.25rem; color:var(--green); overflow-wrap:anywhere; }
 @media(hover:hover) { .kgk-week-day:not(:disabled):hover,.kgk-refresh-button:hover { background:var(--soft); } }
-@media(min-width:900px) { .kgk-pull-status { opacity:0; } .kgk-pull-status:has(.animate-spin){opacity:1;} }
+@media(min-width:900px) { .kgk-pull-status:not(:has(.animate-spin)) { opacity:0; } }
+[data-photo] .kgk-refresh-strip { background:color-mix(in srgb,var(--card) 65%,transparent); border-radius:8px; }
 @media(prefers-reduced-motion:reduce) { .kgk-fold,.kgk-disclosure-chevron,.kgk-now-progress-track > span,.daybar-fill { transition:none; } }

@@ -30,7 +30,7 @@ export function SectionNav({active,onSelect}:{active:AppTab;onSelect:(page:AppTa
 }
 
 type DateProps = {dates:string[]; value:string; today:string; onChange:(d:string)=>void};
-export function DateRail({ dates,value,today,onChange }:DateProps) {
+export function DateRail({ dates,value,today,onChange,compact=false }:DateProps&{compact?:boolean}) {
   const selected = Math.max(0,dates.indexOf(value));
   const scroller = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
@@ -59,14 +59,14 @@ export function DateRail({ dates,value,today,onChange }:DateProps) {
     onChange(dates[n]);
     scroller.current?.querySelectorAll<HTMLButtonElement>('button')[n]?.focus({ preventScroll:true });
   }
-  return <section className="kgk-dates" aria-label="Дата расписания">
+  return <section className={compact?"kgk-dates kgk-date-compact":"kgk-dates"} aria-label="Дата расписания">
     <div className="kgk-date-heading">
       <label htmlFor="kgk-date">Дата расписания</label>
       <select id="kgk-date" value={value} onChange={e=>onChange(e.target.value)}>
         {dates.map(d=><option key={d} value={d}>{d===today?'Сегодня · ':''}{displayDate(d)}</option>)}
       </select>
     </div>
-    <div className="kgk-rail-row">
+    {!compact&&<div className="kgk-rail-row">
       <button type="button" className="kgk-step" aria-label="Предыдущая дата" disabled={selected<=0}
         onClick={()=>{const d=neighbour(dates,value,-1); if(d) onChange(d);}}><ChevronLeft size={18}/></button>
       <div className="kgk-rail-scroll" ref={scroller}>
@@ -84,7 +84,7 @@ export function DateRail({ dates,value,today,onChange }:DateProps) {
       </div>
       <button type="button" className="kgk-step" aria-label="Следующая дата" disabled={selected>=dates.length-1}
         onClick={()=>{const d=neighbour(dates,value,1);if(d) onChange(d);}}><ChevronRight size={18}/></button>
-    </div>
+    </div>}
     <span className="sr-only" aria-live="polite" aria-atomic="true">{label.format(new Date(value+'T12:00:00Z'))}</span>
   </section>;
 }
