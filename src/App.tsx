@@ -1258,19 +1258,22 @@ export default function App() {
                     const note = notesMap[`${notePrefix}_${slot.pairNumber}`] ?? '';
                     const diff = scheduleDiff.byPair[slot.pairNumber];
                     const hint = getRoomNavHint(slot, prevSlot, gap?.[2] ?? null);
-                    const [start, end] = slot.timeSpan.split('–');
+                    const [rawStart,rawEnd] = slot.timeSpan.split(/[–—-]/).map(t=>t.trim());
+                    const [start,end]=span ? span.map(formatMinutesToTime) : [rawStart||'—',rawEnd||'—'];
 
                     return (
                       <li key={`${notePrefix}_${slot.pairNumber}`} id={`pair-${slot.pairNumber}`}>
                         {gap && (
-                          <div className={`break-label ml-[60px] py-2 text-[13px] ${isBreakNow ? 'font-semibold text-green' : 'text-mute'}`}>
-                            {gap[2] >= 25 ? 'Большая перемена' : 'Перемена'} {gap[2]} мин
-                            {isBreakNow && `, осталось ${formatMinutesRemaining(gap[1] - effectiveNowMins)}`}
-                            {transition && !isPast && <span className="block font-medium text-alert">{transition}</span>}
+                          <div className={`break-label kgk-break-row ${isBreakNow ? 'font-semibold text-green' : 'text-mute'}`}>
+                            <div className="text-[13px] leading-[1.45]">
+                              {gap[2] >= 25 ? 'Большая перемена' : 'Перемена'} {gap[2]} мин
+                              {isBreakNow && `, осталось ${formatMinutesRemaining(gap[1] - effectiveNowMins)}`}
+                              {transition && !isPast && <span className="block font-medium text-alert">{transition}</span>}
+                            </div>
                           </div>
                         )}
-                        <div className="flex gap-3">
-                          <div className={`w-12 shrink-0 pt-3.5 text-right tabular-nums ${isPast ? 'opacity-50' : ''}`}>
+                        <div className="kgk-timeline-row">
+                          <div className={`kgk-time-col text-right tabular-nums ${isPast ? 'opacity-50' : ''}`}>
                             <div className={`text-base font-semibold ${isNow || isNext ? 'text-green' : ''}`}>{start}</div>
                             <div className="text-xs text-mute">{end}</div>
                           </div>
