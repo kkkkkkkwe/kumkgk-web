@@ -30,7 +30,7 @@ export function SectionNav({active,onSelect}:{active:AppTab;onSelect:(page:AppTa
 }
 
 type DateProps = {dates:string[]; value:string; today:string; onChange:(d:string)=>void};
-export function DateRail({ dates,value,today,onChange,compact=false }:DateProps&{compact?:boolean}) {
+export function DateRail({ dates,value,today,onChange,compact=false,caption }:DateProps&{compact?:boolean;caption?:string}) {
   const selected = Math.max(0,dates.indexOf(value));
   const scroller = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
@@ -59,11 +59,11 @@ export function DateRail({ dates,value,today,onChange,compact=false }:DateProps&
     onChange(dates[n]);
     scroller.current?.querySelectorAll<HTMLButtonElement>('button')[n]?.focus({ preventScroll:true });
   }
-  return <section className={compact?"kgk-dates kgk-date-compact":"kgk-dates"} aria-label="Дата расписания">
+  return <section className={compact?"kgk-dates kgk-date-compact":"kgk-dates"} data-caption={caption?true:undefined} aria-label={caption??"Дата расписания"}>
     <div className="kgk-date-heading">
-      <label htmlFor="kgk-date">Дата расписания</label>
+      <label htmlFor="kgk-date">{caption??"Дата расписания"}</label>
       <select id="kgk-date" value={value} onChange={e=>onChange(e.target.value)}>
-        {dates.map(d=><option key={d} value={d}>{d===today?'Сегодня · ':''}{displayDate(d)}</option>)}
+        {dates.map(d=><option key={d} value={d}>{d===today?'Сегодня · ':''}{displayDate(d)}{d.slice(0,4)!==today.slice(0,4)?' '+d.slice(0,4):''}</option>)}
       </select>
     </div>
     {!compact&&<div className="kgk-rail-row">

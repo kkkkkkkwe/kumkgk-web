@@ -24,6 +24,8 @@
 .kgk-date-compact { flex:0 1 auto; min-width:0; padding:0; margin:0; }
 .kgk-date-compact .kgk-date-heading { margin:0; }
 .kgk-date-compact label { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0,0,0,0);white-space:nowrap; }
+.kgk-date-compact[data-caption] .kgk-date-heading { flex-direction:column; align-items:flex-end; gap:2px; }
+.kgk-date-compact[data-caption] label { position:static; width:auto; height:auto; margin:0; clip:auto; overflow:visible; font-size:.69rem; line-height:1.15; }
 .kgk-date-compact select { width:auto; max-width:100%; min-width:0; min-height:34px; font-size:.78rem; }
 .kgk-title-row { display:flex; min-width:0; justify-content:space-between; align-items:center; gap:.45rem; margin:0 0 .65rem; }
 .kgk-title-row h1 { flex:1 0 auto; }

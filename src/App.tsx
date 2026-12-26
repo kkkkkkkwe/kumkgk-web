@@ -66,6 +66,7 @@ import { isConfirmedLiveDay, shouldRefreshVisibleSchedule } from './dayInteracti
 import { searchDirectory, canTrackGroupDay, compareConfirmedSlots, roomAvailability, canShowFreeRoomList, verifiedFreeRooms } from './lib/kgkInsights';
 import {roomKey,buildingKey} from './lib/roomIdentity';
 import {isScheduleData,ownGroupSlots,safeGroupName,validDiffStore,type VerifiedDiffRecord} from './scheduleValidation';
+import {calendarDates,calendarViewDate} from './calendarDates';
 type DirFilter = 'ALL' | 'GROUPS' | 'FREE_ROOMS' | 'TEACHERS' | 'ROOMS' | 'BUILDING_1' | 'BUILDING_2';
 
 function normGroup(s: string) {
@@ -204,16 +205,30 @@ export default function App() {
   const [simMinutes, setSimMinutes] = useState<number | null>(null);
   const [nowDate, setNowDate] = useState(() => new Date());
   const todayIso=collegeIso(nowDate);
-  const viewDate=pickedDate??todayIso;
+  const allGroups=useMemo(()=>publishedGroups(payload),[payload]);
+  const activeGroup=selectedGroup??(allGroups.length===1?allGroups[0]:null);
+  const railDates=useMemo(()=>calendarDates(payload,todayIso,
+    activeTab==='GROUPS'||activeTab==='DIRECTORY'?'institution':
+    activeTab==='SCHEDULE'&&userRole==='STUDENT'?{group:activeGroup}:'ordinary'
+  ),[payload,todayIso,activeTab,userRole,activeGroup]);
+  const viewDate=calendarViewDate(railDates,pickedDate,todayIso);
+  // Derived date is already valid on this render; clear invalid persisted
+  // choices so returning to an earlier scope cannot resurrect another group’s date.
+  useEffect(()=>{
+    if(pickedDate!==null&&pickedDate!==viewDate){
+      setPickedDate(previous=>previous===pickedDate?null:previous);
+      setSelectedDirEntry(null);
+    }
+  },[pickedDate,viewDate]);
   const dataExpired=!!payload && (!payload.fetchedAtMs || (nowDate.getTime()-payload.fetchedAtMs>300_000||payload.fetchedAtMs-nowDate.getTime()>60_000));
   const schedule=useMemo(()=> {
     const day=selectDay(payload,viewDate);
     return day ? {...day,stale:!!day.stale || isCachedFallback || dataExpired} : null;
   },[payload,viewDate,isCachedFallback,dataExpired]);
-  const publishedDates=useMemo(()=>[...new Set([todayIso,...(payload?.days??[]).flatMap(d=>d.dateIso?[d.dateIso]:[]),...(payload?.dateIso?[payload.dateIso]:[]),...(payload?.session?.calendar?.events??[]).map(e=>e.dateIso).filter(d=>d>=todayIso)])].sort(),[payload,todayIso]);
-
-  const railDates=useMemo(()=>[...new Set([...publishedDates,viewDate])].sort(),[publishedDates,viewDate]);
-  const pickDate=(date:string)=>{setPickedDate(date===todayIso?null:date);setSelectedDirEntry(null);};
+  const pickDate=(date:string)=>{
+    if(!railDates.includes(date))return;
+    setPickedDate(date===todayIso?null:date);setSelectedDirEntry(null);
+  };
   const [copiedKey, setCopiedKey] = useState('');
 
   // Schedule diff & notifications state
@@ -586,12 +601,10 @@ export default function App() {
     setTimeout(() => setCopiedKey(''), 1800);
   };
 
-  const allGroups = useMemo(() => publishedGroups(payload), [payload]);
   const directory = useMemo(() => buildDirectoryIndex(schedule), [schedule]);
   useEffect(()=>{setSelectedDirEntry(entry=>entry ? (entry.isTeacher?directory.teachers:directory.rooms).find(current=>current.id===entry.id)??null : null);},[directory]);
   const allTeachers = useMemo(() => directory.teachers.map((t) => t.name), [directory.teachers]);
 
-  const activeGroup = selectedGroup ?? (allGroups.length===1 ? allGroups[0] : null);
   const activeTeacher = selectedTeacher && allTeachers.includes(selectedTeacher)
     ? selectedTeacher
     : (selectedTeacher ?? allTeachers[0] ?? null);
@@ -1346,7 +1359,7 @@ export default function App() {
 
           {activeTab === 'GROUPS' && (
             <div className="kgk-group-page">
-              <div className="kgk-title-row"><h1 className="page-title">Группы</h1>{schedule&&<DateRail compact dates={railDates} value={viewDate} today={todayIso} onChange={pickDate}/>}</div>
+              <div className="kgk-title-row"><h1 className="page-title">Группы</h1>{schedule&&<DateRail compact caption="Дата списка групп" dates={railDates} value={viewDate} today={todayIso} onChange={pickDate}/>}</div>
               <label className="search mt-3">
                 <Search className="h-5 w-5 text-mute" />
                 <input value={groupQuery} onChange={(e) => setGroupQuery(e.target.value)} maxLength={80} placeholder="Например, 1ТОР-25" aria-label="Найти группу" />
@@ -1396,7 +1409,7 @@ export default function App() {
 
           {activeTab === 'DIRECTORY' && (
             <div className="kgk-directory-page">
-              <div className="kgk-title-row"><h1 className="page-title">Поиск</h1>{schedule&&<DateRail compact dates={railDates} value={viewDate} today={todayIso} onChange={pickDate}/>}</div>
+              <div className="kgk-title-row"><h1 className="page-title">Поиск</h1>{schedule&&<DateRail compact caption="Дата поиска" dates={railDates} value={viewDate} today={todayIso} onChange={pickDate}/>}</div>
               <label className="search mt-3">
                 <Search className="h-5 w-5 text-mute" />
                 <input value={dirQuery} onChange={(e) => { setDirQuery(e.target.value); setSelectedDirEntry(null); }} maxLength={80} placeholder="Группа, преподаватель, кабинет" aria-label="Поиск групп, преподавателей и аудиторий" />
